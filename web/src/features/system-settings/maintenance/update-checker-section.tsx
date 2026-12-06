@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Markdown } from '@/components/ui/markdown'
+import { getSystemLatestReleaseUrl } from '@/features/system-update/releases'
 import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useStatus } from '@/hooks/use-status'
 import { formatTimestamp, formatTimestampToDate } from '@/lib/format'
@@ -58,15 +59,12 @@ export function UpdateCheckerSection(props: UpdateCheckerSectionProps) {
   const handleCheckUpdates = async () => {
     setChecking(true)
     try {
-      const response = await fetch(
-        'https://api.github.com/repos/WebAgentLoop/nextrouter/releases/latest',
-        {
-          headers: {
-            Accept: 'application/vnd.github+json',
-            'User-Agent': 'nextrouter-dashboard',
-          },
-        }
-      )
+      const response = await fetch(getSystemLatestReleaseUrl(), {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'nextrouter-dashboard',
+        },
+      })
 
       if (!response.ok) {
         throw new Error(t('Failed to contact GitHub releases API'))

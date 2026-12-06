@@ -37,11 +37,21 @@ describe('system release ordering', () => {
     ['v1.0.0+build.1', '1.0.0+build.2', 0],
     ['v1.0.0-rc.37', 'v1.0.0-rc.36', 1],
     ['v1.0.0', 'v1.0.0', 0],
+    ['nextrouter-2026.08.14.3', 'nextrouter-2026.08.14.4', -1],
+    ['nextrouter-2026.08.14.4', 'nextrouter-2026.08.15.1', -1],
+    ['nextrouter-2026.09.01.1', 'nextrouter-2026.08.20.2', 1],
+    ['nextrouter-2026.12.06.1', 'nextrouter-2026.12.06.1', 0],
+    ['2026.12.06.1', 'nextrouter-2026.12.06.1', 0],
+    ['v1.0.0-rc.52', 'nextrouter-2026.12.06.1', -1],
+    ['nextrouter-2026.12.06.1', 'v1.0.0-rc.52', 1],
     ['v0.0.0', 'v1.0.0', null],
     ['dev', 'v1.0.0', null],
+    ['dev', 'nextrouter-2026.12.06.1', null],
     ['', 'v1.0.0', null],
+    ['', 'nextrouter-2026.12.06.1', null],
     ['v1.0.0-custom.1', 'v1.0.0', null],
     ['v1.0.0-rc.36-2-gabcdef', 'v1.0.0', null],
+    ['nextrouter-2026.12.06.1-2-gabcdef', 'nextrouter-2026.12.06.1', null],
   ])('compares %s against %s as %s', (current, latest, expected) => {
     expect(compareSystemVersions(current, latest)).toBe(expected)
   })
@@ -55,6 +65,18 @@ describe('system release ordering', () => {
       { tag_name: 'nightly', draft: false, prerelease: true },
     ]
     expect(selectLatestRelease(releases)?.tag_name).toBe('v1.0.0-rc.36')
+  })
+
+  test('selects the highest NextRouter date release, regardless of order', () => {
+    const releases = [
+      { tag_name: 'nextrouter-2026.08.14.3', draft: false, prerelease: false },
+      { tag_name: 'nextrouter-2026.12.06.1', draft: false, prerelease: false },
+      { tag_name: 'nextrouter-2026.09.01.1', draft: false, prerelease: false },
+      { tag_name: 'nightly', draft: false, prerelease: true },
+    ]
+    expect(selectLatestRelease(releases)?.tag_name).toBe(
+      'nextrouter-2026.12.06.1'
+    )
   })
 
   test('returns no release for an empty list or a list containing only drafts', () => {

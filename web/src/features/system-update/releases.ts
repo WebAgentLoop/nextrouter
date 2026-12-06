@@ -26,9 +26,21 @@ export const systemReleaseSchema = z.object({
   prerelease: z.boolean(),
 })
 
+/** GitHub repository used as the source for system update checks. */
+export const SYSTEM_UPDATE_GITHUB_REPO = 'WebAgentLoop/nextrouter'
+
+export function getSystemReleasesUrl(): string {
+  return `https://api.github.com/repos/${SYSTEM_UPDATE_GITHUB_REPO}/releases?per_page=100`
+}
+
+export function getSystemLatestReleaseUrl(): string {
+  return `https://api.github.com/repos/${SYSTEM_UPDATE_GITHUB_REPO}/releases/latest`
+}
+
 export type SystemRelease = z.infer<typeof systemReleaseSchema>
 
 type SystemVersion = {
+  family: 'upstream' | 'nextrouter'
   core: bigint[]
   stage: number
   sequence: bigint
@@ -47,17 +59,36 @@ const releaseStages: Record<string, number> = {
 export function parseSystemVersion(
   value: string | null | undefined
 ): SystemVersion | null {
-  const match = value
-    ?.trim()
-    .match(
-      /^v?(\d+(?:\.\d+){2,})(?:-(alpha|beta|rc|patch)(?:\.(\d+))?(?:-i18nfix\.(\d+))?)?(?:\+[\da-zA-Z.-]+)?$/
-    )
+  const trimmed = value?.trim()
+  if (!trimmed) return null
+
+  // NextRouter tags: nextrouter-2026.12.06.1 (DATE.SEQUENCE).
+  // Also accept the bare 2026.12.06.1 form (VERSION without prefix).
+  const nextrouterMatch = trimmed.match(
+    /^(?:nextrouter-)?(\d{4}\.\d{1,2}\.\d{1,2}\.\d+(?:\.\d+)*)(?:\+[\da-zA-Z.-]+)?$/i
+  )
+  if (nextrouterMatch) {
+    const core = nextrouterMatch[1].split('.').map((part) => BigInt(part))
+    if (core.every((part) => part === 0n)) return null
+    return {
+      family: 'nextrouter',
+      core,
+      stage: releaseStages.stable,
+      sequence: 0n,
+      revision: 0n,
+    }
+  }
+
+  const match = trimmed.match(
+    /^v?(\d+(?:\.\d+){2,})(?:-(alpha|beta|rc|patch)(?:\.(\d+))?(?:-i18nfix\.(\d+))?)?(?:\+[\da-zA-Z.-]+)?$/
+  )
   if (!match || (match[4] && match[2] !== 'rc')) return null
 
   const core = match[1].split('.').map((part) => BigInt(part))
   if (core.every((part) => part === 0n)) return null
 
   return {
+    family: 'upstream',
     core,
     stage: releaseStages[match[2] ?? 'stable'],
     sequence: BigInt(match[3] ?? '0'),
@@ -72,6 +103,13 @@ export function compareSystemVersions(
   const a = parseSystemVersion(left)
   const b = parseSystemVersion(right)
   if (!a || !b) return null
+
+  // Cross-family: an old upstream install should be guided to NextRouter releases.
+  if (a.family !== b.family) {
+    if (a.family === 'upstream' && b.family === 'nextrouter') return -1
+    if (a.family === 'nextrouter' && b.family === 'upstream') return 1
+    return null
+  }
 
   for (let index = 0; index < Math.max(a.core.length, b.core.length); index++) {
     const leftPart = a.core[index] ?? 0n
@@ -111,5 +149,5 @@ export function selectLatestRelease(payload: unknown): SystemRelease | null {
 }
 
 export function getSystemReleaseUrl(release: SystemRelease): string {
-  return `https://github.com/QuantumNous/new-api/releases/tag/${encodeURIComponent(release.tag_name)}`
+  return `https://github.com/${SYSTEM_UPDATE_GITHUB_REPO}/releases/tag/${encodeURIComponent(release.tag_name)}`
 }
