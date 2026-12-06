@@ -36,47 +36,62 @@ export const ADVANCED_CUSTOM_CONVERTER_OPTIONS: Array<{
   label: string
   triggerLabel: string
 }> = [
-    {
-      value: 'none',
-      label: 'Native forwarding',
-      triggerLabel: 'Native forwarding',
-    },
-    {
-      value: 'anthropic_messages_to_openai_chat_completions',
-      label: 'Anthropic Messages to OpenAI Chat',
-      triggerLabel: 'To OpenAI Chat',
-    },
-    {
-      value: 'openai_chat_completions_to_anthropic_messages',
-      label: 'OpenAI Chat to Anthropic Messages',
-      triggerLabel: 'To Anthropic Messages',
-    },
-    {
-      value: 'openai_chat_completions_to_openai_responses',
-      label: 'OpenAI Chat to OpenAI Responses',
-      triggerLabel: 'To OpenAI Responses',
-    },
-    {
-      value: 'openai_responses_to_openai_chat_completions',
-      label: 'OpenAI Responses to OpenAI Chat',
-      triggerLabel: 'To OpenAI Chat',
-    },
-    {
-      value: 'openai_responses_to_gemini_generate_content',
-      label: 'OpenAI Responses to Gemini Generate Content',
-      triggerLabel: 'To Gemini Generate Content',
-    },
-    {
-      value: 'gemini_generate_content_to_openai_chat_completions',
-      label: 'Gemini Generate Content to OpenAI Chat',
-      triggerLabel: 'To OpenAI Chat',
-    },
-    {
-      value: 'openai_chat_completions_to_gemini_generate_content',
-      label: 'OpenAI Chat to Gemini Generate Content',
-      triggerLabel: 'To Gemini Generate Content',
-    },
-  ]
+  {
+    value: 'none',
+    label: 'Native forwarding',
+    triggerLabel: 'Native forwarding',
+  },
+  {
+    value: 'anthropic_messages_to_openai_chat_completions',
+    label: 'Anthropic Messages to OpenAI Chat',
+    triggerLabel: 'To OpenAI Chat',
+  },
+  {
+    value: 'claude_messages_to_openai_responses',
+    label: 'Anthropic Messages to OpenAI Responses',
+    triggerLabel: 'To OpenAI Responses',
+  },
+  {
+    value: 'openai_chat_completions_to_anthropic_messages',
+    label: 'OpenAI Chat to Anthropic Messages',
+    triggerLabel: 'To Anthropic Messages',
+  },
+  {
+    value: 'openai_chat_completions_to_openai_responses',
+    label: 'OpenAI Chat to OpenAI Responses',
+    triggerLabel: 'To OpenAI Responses',
+  },
+  {
+    value: 'openai_responses_to_openai_chat_completions',
+    label: 'OpenAI Responses to OpenAI Chat',
+    triggerLabel: 'To OpenAI Chat',
+  },
+  {
+    value: 'openai_responses_to_gemini_generate_content',
+    label: 'OpenAI Responses to Gemini Generate Content',
+    triggerLabel: 'To Gemini Generate Content',
+  },
+  {
+    value: 'openai_responses_to_claude_messages',
+    label: 'OpenAI Responses to Anthropic Messages',
+    triggerLabel: 'To Anthropic Messages',
+  },
+  {
+    value: 'gemini_generate_content_to_openai_chat_completions',
+    label: 'Gemini Generate Content to OpenAI Chat',
+    triggerLabel: 'To OpenAI Chat',
+  },
+  {
+    value: 'gemini_generate_content_to_openai_responses',
+    label: 'Gemini Generate Content to OpenAI Responses',
+    triggerLabel: 'To OpenAI Responses',
+  },
+  {
+    value: 'openai_chat_completions_to_gemini_generate_content',
+    label: 'OpenAI Chat to Gemini Generate Content',
+    triggerLabel: 'To Gemini Generate Content',
+  },
+]
 
 export type AdvancedCustomAuthMode = 'default' | AdvancedCustomAuthType
 
@@ -84,11 +99,11 @@ export const ADVANCED_CUSTOM_AUTH_MODE_OPTIONS: Array<{
   value: AdvancedCustomAuthMode
   label: string
 }> = [
-    { value: 'default', label: 'Default Bearer' },
-    { value: 'none', label: 'No Auth' },
-    { value: 'header', label: 'Header' },
-    { value: 'query', label: 'Query' },
-  ]
+  { value: 'default', label: 'Default Bearer' },
+  { value: 'none', label: 'No Auth' },
+  { value: 'header', label: 'Header' },
+  { value: 'query', label: 'Query' },
+]
 
 export type AdvancedCustomIncomingPathOption = {
   value: string
@@ -98,10 +113,6 @@ export type AdvancedCustomIncomingPathOption = {
 
 export const ADVANCED_CUSTOM_INCOMING_PATH_OPTIONS: AdvancedCustomIncomingPathOption[] =
   [
-    {
-      value: '/pg/chat/completions',
-      label: 'Playground Chat',
-    },
     {
       value: '/v1/chat/completions',
       label: 'OpenAI Chat',
@@ -170,11 +181,18 @@ export const ADVANCED_CUSTOM_INCOMING_PATH_OPTIONS: AdvancedCustomIncomingPathOp
       value: '/v1beta/models/{model}:batchEmbedContents',
       label: 'Gemini Batch Embed Contents',
     },
+    {
+      value: '/v1/tools/search',
+      label: 'DeepSeek Search',
+    },
+    {
+      value: '/v1/tools/fetch',
+      label: 'DeepSeek Fetch',
+    },
   ]
 
 const ADVANCED_CUSTOM_ROUTE_SUMMARY_LABELS: Record<string, string> = {
   '/v1/chat/completions': 'OpenAI Chat',
-  '/pg/chat/completions': 'Playground Chat',
   [ADVANCED_CUSTOM_MODEL_LIST_PATH]: ADVANCED_CUSTOM_MODEL_LIST_LABEL,
   [ADVANCED_CUSTOM_BALANCE_PATH]: ADVANCED_CUSTOM_BALANCE_LABEL,
 }
@@ -454,10 +472,17 @@ export function getAdvancedCustomConverterDefaults(
   ) {
     return { upstream_path: openAIChatPath, auth: bearerHeaderAuth() }
   }
-  if (converter === 'openai_chat_completions_to_openai_responses') {
+  if (
+    converter === 'openai_chat_completions_to_openai_responses' ||
+    converter === 'claude_messages_to_openai_responses' ||
+    converter === 'gemini_generate_content_to_openai_responses'
+  ) {
     return { upstream_path: openAIResponsesPath, auth: bearerHeaderAuth() }
   }
-  if (converter === 'openai_chat_completions_to_anthropic_messages') {
+  if (
+    converter === 'openai_chat_completions_to_anthropic_messages' ||
+    converter === 'openai_responses_to_claude_messages'
+  ) {
     return { upstream_path: claudeMessagesPath, auth: apiKeyHeaderAuth() }
   }
   if (
@@ -512,6 +537,12 @@ export function isAdvancedCustomIncomingPathAllowed(
   converter: AdvancedCustomConverter
 ): boolean {
   return isConverterPathAllowed(incomingPath, converter)
+}
+
+export function isAdvancedCustomPassThroughAllowed(
+  converter: AdvancedCustomConverter
+): boolean {
+  return converter === 'none'
 }
 
 export function getAdvancedCustomConverterOptions(
@@ -661,6 +692,12 @@ export function validateAdvancedCustomConfig(
           message: `${routeLabel} upstream path must not contain {model}`,
         }
       }
+      if (route.pass_through_body_enabled) {
+        return {
+          routeIndex: index,
+          message: `${routeLabel} route does not support pass-through`,
+        }
+      }
     }
     const routeModelsError = validateAdvancedCustomRouteModels(
       index,
@@ -688,6 +725,15 @@ export function validateAdvancedCustomConfig(
       return {
         routeIndex: index,
         message: 'Converter does not match incoming path',
+      }
+    }
+    if (
+      route.pass_through_body_enabled &&
+      !isAdvancedCustomPassThroughAllowed(converter)
+    ) {
+      return {
+        routeIndex: index,
+        message: 'Pass-through requires native forwarding',
       }
     }
 
@@ -785,6 +831,9 @@ function normalizeAdvancedCustomRoute(
   const models = normalizeAdvancedCustomRouteModels(route.models)
   if (models.length > 0) {
     nextRoute.models = models
+  }
+  if (route.pass_through_body_enabled === true) {
+    nextRoute.pass_through_body_enabled = true
   }
   if (route.auth) {
     nextRoute.auth = {
@@ -905,7 +954,10 @@ function isConverterPathAllowed(
 ): boolean {
   if (converter === 'none') return true
   if (incomingPath === '/v1/alpha/search') return false
-  if (converter === 'anthropic_messages_to_openai_chat_completions') {
+  if (
+    converter === 'anthropic_messages_to_openai_chat_completions' ||
+    converter === 'claude_messages_to_openai_responses'
+  ) {
     return incomingPath === '/v1/messages'
   }
   if (
@@ -915,10 +967,11 @@ function isConverterPathAllowed(
   ) {
     return incomingPath === '/v1/chat/completions'
   }
-  if (converter === 'openai_responses_to_openai_chat_completions') {
-    return incomingPath === '/v1/responses'
-  }
-  if (converter === 'openai_responses_to_gemini_generate_content') {
+  if (
+    converter === 'openai_responses_to_openai_chat_completions' ||
+    converter === 'openai_responses_to_gemini_generate_content' ||
+    converter === 'openai_responses_to_claude_messages'
+  ) {
     return incomingPath === '/v1/responses'
   }
   return (

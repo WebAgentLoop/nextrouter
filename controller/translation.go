@@ -488,7 +488,7 @@ func internalTranslationChatComplete(ctx context.Context, userID int, group, mod
 	if err != nil {
 		return "", err
 	}
-	service.PostTextConsumeQuota(c, info, usage, []string{"模型内容翻译"})
+	service.PostTextConsumeQuota(c, info, usage, []*common.Message{common.NewMessage("模型内容翻译")})
 	settled = true
 	content := strings.TrimSpace(gjson.GetBytes(recorder.Body.Bytes(), "choices.0.message.content").String())
 	if content == "" {

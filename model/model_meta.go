@@ -315,6 +315,13 @@ func (mi *Model) UpdateWithTx(tx *gorm.DB) error {
 	return markModelTranslationsStale(tx, mi)
 }
 
+func (mi *Model) normalizeSourceLanguage() {
+	mi.SourceLanguage = translation_setting.NormalizeLanguage(mi.SourceLanguage)
+	if mi.SourceLanguage == "" {
+		mi.SourceLanguage = translation_setting.GetTranslationSetting().DefaultSourceLanguage
+	}
+}
+
 func (mi *Model) Delete() error {
 	_, err := DeleteModelMetadata([]int{mi.Id}, false, false)
 	return err
@@ -421,8 +428,13 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 	if err != nil {
 		return ModelDeleteResult{}, err
 	}
+	if removePricing {
+		// The other path bumps in metadataTransaction.
+		BumpSyncTopic(SyncTopicModels)
+	}
 	if result.UpdatedChannels > 0 {
 		InitChannelCache()
+		BumpSyncTopic(SyncTopicChannels)
 	}
 	RefreshPricing()
 	return result, nil

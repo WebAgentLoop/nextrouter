@@ -25,11 +25,11 @@ describe('channel default Base URLs', () => {
   test('shows the backend fallback URL for built-in channels', () => {
     assert.equal(getDefaultBaseUrl(1), 'https://api.openai.com')
     assert.equal(getDefaultBaseUrl(22), 'https://fastgpt.run/api/openapi')
-    assert.equal(getDefaultBaseUrl(61), 'https://apihub.agnes-ai.com')
   })
 
   test('keeps channels without a backend fallback URL empty', () => {
     assert.equal(getDefaultBaseUrl(3), '')
     assert.equal(getDefaultBaseUrl(60), '')
+    assert.equal(getDefaultBaseUrl(61), '')
   })
 })

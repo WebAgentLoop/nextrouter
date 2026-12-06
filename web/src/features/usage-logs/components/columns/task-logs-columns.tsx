@@ -16,10 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ViewIcon } from '@hugeicons/core-free-icons'
+import { MusicNote01Icon, ViewIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Eye, Music } from 'lucide-react'
 /* eslint-disable react-refresh/only-export-components */
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -28,6 +27,7 @@ import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatTimestampToDate } from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { TASK_ACTIONS, TASK_STATUS } from '../../constants'
@@ -80,7 +80,12 @@ function AudioPreviewCell({ log }: { log: TaskLog }) {
         className='group flex items-center gap-1 text-left text-xs'
         onClick={() => setOpen(true)}
       >
-        <Music className='text-muted-foreground size-3' />
+        <HugeiconsIcon
+          icon={MusicNote01Icon}
+          className='text-muted-foreground size-3'
+          strokeWidth={2}
+          aria-hidden='true'
+        />
         <span className='text-foreground leading-snug group-hover:underline'>
           {t('Click to preview audio')}
         </span>
@@ -94,301 +99,311 @@ function AudioPreviewCell({ log }: { log: TaskLog }) {
   )
 }
 
+function TaskDetailsCell(props: {
+  log: TaskLog
+  isAdmin: boolean
+  isRoot: boolean
+}) {
+  const { t } = useTranslation()
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const failReason = props.log.fail_reason
+  const status = props.log.status
+
+  const detailsDialog = (
+    <TaskDetailsDialog
+      log={props.log}
+      isAdmin={props.isAdmin}
+      isRoot={props.isRoot}
+      open={dialogOpen}
+      onOpenChange={setDialogOpen}
+    />
+  )
+
+  const detailsButton = (
+    <button
+      type='button'
+      className='text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs'
+      onClick={() => setDialogOpen(true)}
+    >
+      <HugeiconsIcon
+        icon={ViewIcon}
+        className='size-3'
+        strokeWidth={2}
+        aria-hidden='true'
+      />
+      {t('View details')}
+    </button>
+  )
+
+  const isSunoSuccess =
+    props.log.platform === 'suno' && status === TASK_STATUS.SUCCESS
+  if (isSunoSuccess) {
+    const data = parseTaskData(props.log.data)
+    if (
+      data.some(
+        (c) =>
+          c &&
+          typeof c === 'object' &&
+          (c as Record<string, unknown>).audio_url
+      )
+    ) {
+      return (
+        <div className='flex flex-col gap-1.5'>
+          <AudioPreviewCell log={props.log} />
+          {detailsButton}
+          {detailsDialog}
+        </div>
+      )
+    }
+  }
+
+  const isVideoTask =
+    props.log.action === TASK_ACTIONS.GENERATE ||
+    props.log.action === TASK_ACTIONS.TEXT_GENERATE ||
+    props.log.action === TASK_ACTIONS.FIRST_TAIL_GENERATE ||
+    props.log.action === TASK_ACTIONS.REFERENCE_GENERATE ||
+    props.log.action === TASK_ACTIONS.REMIX_GENERATE
+  const isSuccess = status === TASK_STATUS.SUCCESS
+  const isUrl = failReason?.startsWith('http')
+
+  if (isSuccess && isVideoTask && isUrl) {
+    const videoUrl = `/v1/videos/${props.log.task_id}/content`
+    return (
+      <div className='flex flex-col gap-1.5'>
+        <a
+          href={videoUrl}
+          target='_blank'
+          rel='noopener noreferrer'
+          className='text-foreground text-xs hover:underline'
+        >
+          {t('Click to preview video')}
+        </a>
+        {detailsButton}
+        {detailsDialog}
+      </div>
+    )
+  }
+
+  if (!failReason) {
+    return (
+      <>
+        {detailsButton}
+        {detailsDialog}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <button
+        type='button'
+        className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
+        onClick={() => setDialogOpen(true)}
+        title={t('View details')}
+      >
+        <span className='truncate leading-snug text-red-600 group-hover:underline dark:text-red-400'>
+          {translateServerText(t, failReason)}
+        </span>
+      </button>
+      <div className='mt-1'>{detailsButton}</div>
+      {detailsDialog}
+    </>
+  )
+}
+
 export function useTaskLogsColumns(
   isAdmin: boolean,
   isRoot: boolean = false
 ): ColumnDef<TaskLog>[] {
   const { t } = useTranslation()
-  const columns: ColumnDef<TaskLog>[] = [
-    {
-      accessorKey: 'submit_time',
-      header: t('Submit Time'),
-      cell: ({ row }) => {
-        const log = row.original
-        const submitTime = row.getValue('submit_time') as number
-
-        return (
-          <div className='flex min-w-0 flex-col gap-0.5'>
-            <span className='truncate font-mono text-xs tabular-nums'>
-              {formatTimestampToDate(submitTime, 'seconds')}
-            </span>
-            {log.finish_time ? (
-              <span className='text-muted-foreground/60 truncate font-mono text-[11px] tabular-nums'>
-                {formatTimestampToDate(log.finish_time, 'seconds')}
-              </span>
-            ) : (
-              <span className='text-muted-foreground/50 text-[11px]'>-</span>
-            )}
-          </div>
-        )
-      },
-      size: 180,
-    },
-  ]
-
-  if (isAdmin) {
-    columns.push(
-      createChannelColumn<TaskLog>({ headerLabel: t('Channel') }),
+  return useMemo(() => {
+    const columns: ColumnDef<TaskLog>[] = [
       {
-        id: 'user',
-        header: t('User'),
-        accessorFn: (row) => row.username || row.user_id,
-        cell: function UserCell({ row }) {
-          const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
-            useUsageLogsContext()
+        accessorKey: 'submit_time',
+        header: t('Submit Time'),
+        cell: ({ row }) => {
           const log = row.original
-          const displayName = log.username || String(log.user_id || '?')
+          const submitTime = row.getValue('submit_time') as number
 
           return (
-            <button
-              type='button'
-              className='flex items-center gap-1.5 text-left'
-              onClick={(e) => {
-                e.stopPropagation()
-                setSelectedUserId(log.user_id)
-                setUserInfoDialogOpen(true)
-              }}
-            >
-              <Avatar className='ring-border/60 size-6 ring-1 max-sm:hidden'>
-                <AvatarFallback
-                  className={cn(
-                    'text-[11px] font-semibold',
-                    !sensitiveVisible && 'bg-muted text-muted-foreground'
-                  )}
-                  style={
-                    sensitiveVisible
-                      ? getUserAvatarStyle(displayName)
-                      : undefined
-                  }
-                >
-                  {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
-                </AvatarFallback>
-              </Avatar>
-              <span className='text-muted-foreground truncate text-sm hover:underline'>
-                {sensitiveVisible ? displayName : '••••'}
+            <div className='flex min-w-0 flex-col gap-0.5'>
+              <span className='truncate font-mono text-xs tabular-nums'>
+                {formatTimestampToDate(submitTime, 'seconds')}
               </span>
-            </button>
+              {log.finish_time ? (
+                <span className='text-muted-foreground/60 truncate font-mono text-[11px] tabular-nums'>
+                  {formatTimestampToDate(log.finish_time, 'seconds')}
+                </span>
+              ) : (
+                <span className='text-muted-foreground/50 text-[11px]'>-</span>
+              )}
+            </div>
           )
         },
+        size: 180,
       },
+    ]
+
+    if (isAdmin) {
+      columns.push(
+        createChannelColumn<TaskLog>({ headerLabel: t('Channel') }),
+        {
+          id: 'user',
+          header: t('User'),
+          accessorFn: (row) => row.username || row.user_id,
+          cell: function UserCell({ row }) {
+            const {
+              sensitiveVisible,
+              setSelectedUserId,
+              setUserInfoDialogOpen,
+            } = useUsageLogsContext()
+            const log = row.original
+            const displayName = log.username || String(log.user_id || '?')
+
+            return (
+              <button
+                type='button'
+                className='flex items-center gap-1.5 text-left'
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setSelectedUserId(log.user_id)
+                  setUserInfoDialogOpen(true)
+                }}
+              >
+                <Avatar className='ring-border/60 size-6 ring-1 max-sm:hidden'>
+                  <AvatarFallback
+                    className={cn(
+                      'text-[11px] font-semibold',
+                      !sensitiveVisible && 'bg-muted text-muted-foreground'
+                    )}
+                    style={
+                      sensitiveVisible
+                        ? getUserAvatarStyle(displayName)
+                        : undefined
+                    }
+                  >
+                    {sensitiveVisible
+                      ? getUserAvatarFallback(displayName)
+                      : '•'}
+                  </AvatarFallback>
+                </Avatar>
+                <span className='text-muted-foreground truncate text-sm hover:underline'>
+                  {sensitiveVisible ? displayName : '••••'}
+                </span>
+              </button>
+            )
+          },
+        },
+        {
+          id: 'plugin',
+          header: t('Plugin'),
+          accessorFn: (row) => row.admin_info?.task_plugin?.key ?? '',
+          cell: ({ row }) => {
+            const plugin = row.original.admin_info?.task_plugin
+            if (!plugin) {
+              return <span className='text-muted-foreground/60 text-xs'>-</span>
+            }
+            return (
+              <div className='flex max-w-[170px] flex-col gap-0.5'>
+                <span className='truncate text-xs font-medium'>
+                  {plugin.name || plugin.key}
+                </span>
+                <span className='text-muted-foreground truncate font-mono text-[11px]'>
+                  {plugin.key}
+                  {plugin.version ? ` @ ${plugin.version}` : ''}
+                </span>
+                {plugin.author ? (
+                  <PluginAuthorLink
+                    author={plugin.author}
+                    showUrl
+                    className='text-muted-foreground text-[11px]'
+                  />
+                ) : null}
+              </div>
+            )
+          },
+        }
+      )
+    }
+
+    columns.push(
       {
-        id: 'plugin',
-        header: t('Plugin'),
-        accessorFn: (row) => row.admin_info?.task_plugin?.key ?? '',
+        accessorKey: 'task_id',
+        header: t('Task ID'),
         cell: ({ row }) => {
-          const plugin = row.original.admin_info?.task_plugin
-          if (!plugin) {
+          const log = row.original
+          const taskId = row.getValue('task_id') as string
+          if (!taskId) {
             return <span className='text-muted-foreground/60 text-xs'>-</span>
           }
           return (
             <div className='flex max-w-[170px] flex-col gap-0.5'>
-              <span className='truncate text-xs font-medium'>
-                {plugin.name || plugin.key}
+              <StatusBadge
+                label={taskId}
+                copyText={taskId}
+                variant='neutral'
+                size='sm'
+                className='border-border/60 bg-muted/30 !text-foreground max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono'
+              />
+              <span className='text-muted-foreground/60 truncate text-[11px]'>
+                {t(log.platform)} · {t(taskActionMapper.getLabel(log.action))}
               </span>
-              <span className='text-muted-foreground truncate font-mono text-[11px]'>
-                {plugin.key}
-                {plugin.version ? ` @ ${plugin.version}` : ''}
-              </span>
-              {plugin.author ? (
-                <PluginAuthorLink
-                  author={plugin.author}
-                  showUrl
-                  className='text-muted-foreground text-[11px]'
-                />
-              ) : null}
             </div>
           )
         },
-      }
-    )
-  }
-
-  columns.push(
-    {
-      accessorKey: 'task_id',
-      header: t('Task ID'),
-      cell: ({ row }) => {
-        const log = row.original
-        const taskId = row.getValue('task_id') as string
-        if (!taskId) {
-          return <span className='text-muted-foreground/60 text-xs'>-</span>
-        }
-        return (
-          <div className='flex max-w-[170px] flex-col gap-0.5'>
+        meta: { mobileTitle: true },
+      },
+      createDurationColumn<TaskLog>({
+        submitTimeKey: 'submit_time',
+        finishTimeKey: 'finish_time',
+        unit: 'seconds',
+        headerLabel: t('Duration'),
+        warningThresholdSec: 300,
+      }),
+      {
+        accessorKey: 'status',
+        header: t('Status'),
+        cell: ({ row }) => {
+          const status = row.getValue('status') as string
+          return (
             <StatusBadge
-              label={taskId}
-              copyText={taskId}
-              variant='neutral'
+              label={t(
+                taskStatusMapper.getLabel(status, status || 'Submitting')
+              )}
+              variant={taskStatusMapper.getVariant(status)}
               size='sm'
-              className='border-border/60 bg-muted/30 !text-foreground max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono'
+              copyable={false}
+              className='-ml-1.5'
             />
-            <span className='text-muted-foreground/60 truncate text-[11px]'>
-              {t(log.platform)} · {t(taskActionMapper.getLabel(log.action))}
-            </span>
-          </div>
-        )
+          )
+        },
       },
-      meta: { mobileTitle: true },
-    },
-    createDurationColumn<TaskLog>({
-      submitTimeKey: 'submit_time',
-      finishTimeKey: 'finish_time',
-      unit: 'seconds',
-      headerLabel: t('Duration'),
-      warningThresholdSec: 300,
-    }),
-    {
-      accessorKey: 'status',
-      header: t('Status'),
-      cell: ({ row }) => {
-        const status = row.getValue('status') as string
-        return (
-          <StatusBadge
-            label={t(taskStatusMapper.getLabel(status, status || 'Submitting'))}
-            variant={taskStatusMapper.getVariant(status)}
-            size='sm'
-            copyable={false}
-            className='-ml-1.5'
-          />
-        )
+      createProgressColumn<TaskLog>({ headerLabel: t('Progress') }),
+      {
+        id: 'artifacts',
+        header: t('Artifacts'),
+        cell: ({ row }) => (
+          <TaskArtifactsCell key={row.original.task_id} log={row.original} />
+        ),
+        size: 120,
+        maxSize: 140,
       },
-    },
-    createProgressColumn<TaskLog>({ headerLabel: t('Progress') }),
-    {
-      id: 'artifacts',
-      header: t('Artifacts'),
-      cell: ({ row }) => (
-        <TaskArtifactsCell key={row.original.task_id} log={row.original} />
-      ),
-      size: 120,
-      maxSize: 140,
-    },
-    {
-      accessorKey: 'fail_reason',
-      header: t('Details'),
-      cell: function DetailsCell({ row }) {
-        const log = row.original
-        const failReason = row.getValue('fail_reason') as string
-        const status = log.status
-        const [detailsOpen, setDetailsOpen] = useState(false)
-
-        const detailsDialog = (
-          <TaskDetailsDialog
-            log={log}
+      {
+        accessorKey: 'fail_reason',
+        header: t('Details'),
+        cell: ({ row }) => (
+          <TaskDetailsCell
+            key={row.original.task_id}
+            log={row.original}
             isAdmin={isAdmin}
             isRoot={isRoot}
-            open={detailsOpen}
-            onOpenChange={setDetailsOpen}
           />
-        )
+        ),
+        size: 220,
+        maxSize: 240,
+      }
+    )
 
-        const detailsButton = (
-          <button
-            type='button'
-            className='text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs'
-            onClick={() => setDetailsOpen(true)}
-          >
-            <HugeiconsIcon
-              icon={ViewIcon}
-              className='size-3'
-              strokeWidth={2}
-              aria-hidden='true'
-            />
-            {t('View details')}
-          </button>
-        )
-
-        // Fallback button using Eye icon for audio/video contexts (keeps HEAD visuals available)
-        const legacyDetailsButton = (
-          <button
-            type='button'
-            className='text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs'
-            onClick={() => setDetailsOpen(true)}
-          >
-            <Eye className='size-3.5' aria-hidden='true' />
-            {t('View details')}
-          </button>
-        )
-
-        const isSunoSuccess =
-          log.platform === 'suno' && status === TASK_STATUS.SUCCESS
-        if (isSunoSuccess) {
-          const data = parseTaskData(log.data)
-          if (
-            data.some(
-              (c) =>
-                c &&
-                typeof c === 'object' &&
-                (c as Record<string, unknown>).audio_url
-            )
-          ) {
-            return (
-              <div className='flex flex-col gap-1.5'>
-                <AudioPreviewCell log={log} />
-                {detailsButton}
-                {detailsDialog}
-              </div>
-            )
-          }
-        }
-
-        const isVideoTask =
-          log.action === TASK_ACTIONS.GENERATE ||
-          log.action === TASK_ACTIONS.TEXT_GENERATE ||
-          log.action === TASK_ACTIONS.FIRST_TAIL_GENERATE ||
-          log.action === TASK_ACTIONS.REFERENCE_GENERATE ||
-          log.action === TASK_ACTIONS.REMIX_GENERATE
-        const isSuccess = status === TASK_STATUS.SUCCESS
-        const isUrl = failReason?.startsWith('http')
-
-        if (isSuccess && isVideoTask && isUrl) {
-          const videoUrl = `/v1/videos/${log.task_id}/content`
-          return (
-            <div className='flex flex-col gap-1.5'>
-              <a
-                href={videoUrl}
-                target='_blank'
-                rel='noopener noreferrer'
-                className='text-foreground text-xs hover:underline'
-              >
-                {t('Click to preview video')}
-              </a>
-              {legacyDetailsButton}
-              {detailsDialog}
-            </div>
-          )
-        }
-
-        if (!failReason) {
-          return (
-            <>
-              {detailsButton}
-              {detailsDialog}
-            </>
-          )
-        }
-
-        return (
-          <>
-            <button
-              type='button'
-              className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
-              onClick={() => setDetailsOpen(true)}
-              title={t('View details')}
-            >
-              <span className='truncate leading-snug text-red-600 group-hover:underline dark:text-red-400'>
-                {failReason}
-              </span>
-            </button>
-            <div className='mt-1'>{detailsButton}</div>
-            {detailsDialog}
-          </>
-        )
-      },
-      size: 220,
-      maxSize: 240,
-    }
-  )
-
-  return columns
+    return columns
+  }, [t, isAdmin, isRoot])
 }

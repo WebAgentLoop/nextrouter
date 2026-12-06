@@ -22,7 +22,6 @@ import React, { createContext, useContext, useState } from 'react'
 import type {
   Model,
   ModelTabCategory,
-  SyncDiffData,
   Vendor,
   SyncLocale,
   SyncSource,
@@ -45,6 +44,7 @@ type DialogType =
   | 'missing-models'
   | 'sync-wizard'
   | 'prefill-groups'
+  | 'model-square-order'
   | 'description'
   | 'translations'
   | null
@@ -62,8 +62,12 @@ type ModelsContextType = {
   setDescriptionData: (
     data: { modelName: string; description: string } | null
   ) => void
-  upstreamConflicts: SyncDiffData['conflicts']
-  setUpstreamConflicts: (conflicts: SyncDiffData['conflicts']) => void
+  syncWizardOptions: { locale: SyncLocale; source: SyncSource }
+  setSyncWizardOptions: React.Dispatch<
+    React.SetStateAction<{ locale: SyncLocale; source: SyncSource }>
+  >
+  tabCategory: ModelTabCategory
+  setTabCategory: (category: ModelTabCategory) => void
 }
 
 // ============================================================================
@@ -85,9 +89,6 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
     modelName: string
     description: string
   } | null>(null)
-  const [upstreamConflicts, setUpstreamConflicts] = useState<
-    SyncDiffData['conflicts']
-  >([])
   const [syncWizardOptions, setSyncWizardOptions] = useState<{
     locale: SyncLocale
     source: SyncSource
@@ -110,8 +111,6 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
         setSelectedVendor,
         descriptionData,
         setDescriptionData,
-        upstreamConflicts,
-        setUpstreamConflicts,
         syncWizardOptions,
         setSyncWizardOptions,
         tabCategory,

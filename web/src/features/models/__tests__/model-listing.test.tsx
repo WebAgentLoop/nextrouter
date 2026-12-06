@@ -65,6 +65,7 @@ import type { Model } from '../types'
 const metadata: Model = {
   id: 7,
   model_name: 'catalog-only',
+  source_language: 'en',
   square_state: 'unavailable',
   has_metadata: true,
   configured_channel_count: 0,
@@ -616,6 +617,7 @@ it.each([
         model={{
           id: 1,
           model_name: name,
+          has_documentation: false,
           quota_type: 0,
           model_ratio: 0,
           completion_ratio: 0,

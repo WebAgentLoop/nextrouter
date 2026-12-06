@@ -28,7 +28,12 @@ import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Label } from '@/components/ui/label'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { formatLogQuota, formatTimestampToDate, formatUseTime } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatTimestampToDate,
+  formatUseTime,
+} from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
@@ -87,16 +92,16 @@ function formatTaskTimestamp(value?: number): string {
 
 interface TaskDetailsDialogProps {
   log: TaskLog
-  isAdmin?: boolean
-  isRoot?: boolean
+  isAdmin: boolean
+  isRoot: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
 export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
   const { t } = useTranslation()
-  const isAdmin = !!props.isAdmin
-  const isRoot = !!props.isRoot
+  const isAdmin = props.isAdmin
+  const isRoot = props.isRoot
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const timing = calculateTaskTiming(
     props.log.submit_time,
@@ -113,6 +118,9 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
       props.log.status || 'Submitting'
     )
   )
+  const failReasonText = props.log.fail_reason
+    ? translateServerText(t, props.log.fail_reason)
+    : ''
 
   return (
     <Dialog
@@ -255,17 +263,17 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
           >
             <div className='flex min-w-0 items-start gap-2'>
               <p className='text-destructive min-w-0 flex-1 text-xs leading-relaxed break-all whitespace-pre-wrap'>
-                {props.log.fail_reason}
+                {failReasonText}
               </p>
               <Button
                 variant='ghost'
                 size='icon-sm'
                 className='shrink-0'
-                onClick={() => copyToClipboard(props.log.fail_reason ?? '')}
+                onClick={() => copyToClipboard(failReasonText)}
                 title={t('Copy to clipboard')}
                 aria-label={t('Copy to clipboard')}
               >
-                {copiedText === props.log.fail_reason ? (
+                {copiedText === failReasonText ? (
                   <Check className='size-3.5' />
                 ) : (
                   <Copy className='size-3.5' />

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,12 +18,15 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/bytedance/gopkg/util/gopool"
@@ -249,7 +253,13 @@ func executeAsyncImageTask(runnerID string, task *model.Task) {
 	}
 	task.BillingStatus = "settling"
 	task.AsyncImageResult = result
-	actualQuota := service.PostTextConsumeQuota(c, relayInfo, usage, []string{"异步图片生成"})
+	// Settlement follows the sync ImageHelper tail: the worker already
+	// pre-consumed at submit, so PostTextConsumeQuota settles the delta via
+	// the FinalPreConsumedQuota fallback (Billing is nil here) without a
+	// second pre-consume. task.Quota is only the display record.
+	logContent := buildAsyncImageLogContent(&imageRequest, relayInfo)
+	service.PostTextConsumeQuota(c, relayInfo, usage, logContent)
+	actualQuota := resolveAsyncImageActualQuota(relayInfo, usage)
 	task.Quota = actualQuota
 	if err := task.UpdateQuota(); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("update async image quota task=%s: %v", task.TaskID, err))
@@ -271,6 +281,11 @@ func executeAsyncImageWithRetry(c *gin.Context, relayInfo *relaycommon.RelayInfo
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
+	// Per-request billing counters. Each attempt refreshes ImageRequestCount
+	// from its validated outbound body; the submit-time pre-consume is reused
+	// and never re-reserved here.
+	relayInfo.BillingImageCount = nil
+	relayInfo.ImageRequestCount = 0
 
 	var usage *dto.Usage
 	var apiErr *relaytypes.NewAPIError
@@ -283,7 +298,7 @@ func executeAsyncImageWithRetry(c *gin.Context, relayInfo *relaycommon.RelayInfo
 		}
 
 		appendAsyncImageUsedChannel(c, channel.Id)
-		usage, apiErr = ExecuteImage(c, relayInfo)
+		usage, apiErr = executeAsyncImageSingleAttempt(c, relayInfo)
 		if apiErr == nil {
 			relayInfo.LastError = nil
 			return usage, nil
@@ -297,6 +312,329 @@ func executeAsyncImageWithRetry(c *gin.Context, relayInfo *relaycommon.RelayInfo
 		}
 	}
 	return usage, apiErr
+}
+
+// executeAsyncImageSingleAttempt performs one image relay without billing.
+// It mirrors the request-construction segment of the sync ImageHelper
+// (conversion → DoRequest → DoResponse, including request-plugin and outbound
+// quantity validation) but deliberately skips PrepareImageBillingForRequest:
+// the task pre-consumed at submit, and re-reserving here would double-charge.
+// Settlement happens once in the caller via PostTextConsumeQuota. The upstream
+// response is written to c.Writer (the recorder), so recorder.Body.Bytes()
+// stays the source of the persisted result.
+func executeAsyncImageSingleAttempt(c *gin.Context, info *relaycommon.RelayInfo) (*dto.Usage, *relaytypes.NewAPIError) {
+	info.InitChannelMeta(c)
+
+	imageReq, ok := info.Request.(*dto.ImageRequest)
+	if !ok {
+		return nil, relaytypes.NewErrorWithStatusCode(fmt.Errorf("invalid request type, expected dto.ImageRequest, got %T", info.Request), relaytypes.ErrorCodeInvalidRequest, http.StatusBadRequest, relaytypes.ErrOptionWithSkipRetry())
+	}
+
+	request, err := common.DeepCopy(imageReq)
+	if err != nil {
+		return nil, relaytypes.NewError(fmt.Errorf("failed to copy request to ImageRequest: %w", err), relaytypes.ErrorCodeInvalidRequest, relaytypes.ErrOptionWithSkipRetry())
+	}
+
+	err = helper.ModelMappedHelper(c, info, request)
+	if err != nil {
+		return nil, relaytypes.NewError(err, relaytypes.ErrorCodeChannelModelMappedError, relaytypes.ErrOptionWithSkipRetry())
+	}
+
+	adaptor := GetAdaptor(info.ApiType)
+	if adaptor == nil {
+		return nil, relaytypes.NewError(fmt.Errorf("invalid api type: %d", info.ApiType), relaytypes.ErrorCodeInvalidApiType, relaytypes.ErrOptionWithSkipRetry())
+	}
+	adaptor.Init(info)
+	imageCount, err := request.ImageCount(false)
+	if err != nil {
+		return nil, relaytypes.NewErrorWithStatusCode(err, relaytypes.ErrorCodeInvalidRequest, http.StatusBadRequest, relaytypes.ErrOptionWithSkipRetry())
+	}
+
+	var requestBody io.Reader
+	var jsonData []byte
+	var outbound struct {
+		N *uint `json:"n"`
+	}
+	validateQuantity := false
+
+	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+		storage, err := common.GetBodyStorage(c)
+		if err != nil {
+			return nil, relaytypes.NewErrorWithStatusCode(err, relaytypes.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, relaytypes.ErrOptionWithSkipRetry())
+		}
+		if newAPIError := requestplugin.PassThrough(c, info, storage); newAPIError != nil {
+			return nil, newAPIError
+		}
+		if !strings.Contains(c.Request.Header.Get("Content-Type"), "multipart/form-data") {
+			counter, countsOwnMember := adaptor.(outboundImageCounter)
+			switch {
+			case countsOwnMember:
+				var raw []byte
+				raw, err = storage.Bytes()
+				if err == nil {
+					err = common.Unmarshal(raw, &outbound)
+				}
+				if err == nil {
+					outbound.N, err = counter.OutboundImageCount(raw)
+				}
+			case storage.IsDisk():
+				reader, readErr := storage.NewReader()
+				if readErr != nil {
+					return nil, relaytypes.NewErrorWithStatusCode(readErr, relaytypes.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, relaytypes.ErrOptionWithSkipRetry())
+				}
+				err = common.DecodeJsonBody(reader, &outbound)
+				_ = reader.Close()
+			default:
+				var raw []byte
+				raw, err = storage.Bytes()
+				if err == nil {
+					err = common.Unmarshal(raw, &outbound)
+				}
+			}
+			if err != nil {
+				return nil, relaytypes.NewErrorWithStatusCode(fmt.Errorf("invalid image billing parameters: %w", err), relaytypes.ErrorCodeInvalidRequest, http.StatusBadRequest, relaytypes.ErrOptionWithSkipRetry())
+			}
+			validateQuantity = true
+			if common.DebugEnabled {
+				if raw, readErr := storage.Bytes(); readErr == nil {
+					logger.LogDebug(c, "image request body: %s", raw)
+				}
+			}
+		}
+		requestBody = common.NewReplayableBodyReader(storage)
+	} else {
+		convertedRequest, err := adaptor.ConvertImageRequest(c, info, *request)
+		if err != nil {
+			var apiErr *relaytypes.NewAPIError
+			if errors.As(err, &apiErr) {
+				return nil, apiErr
+			}
+			return nil, newConvertRequestFailedError(c, info, err)
+		}
+		relaycommon.AppendRequestConversionFromRequest(info, convertedRequest)
+
+		switch convertedRequest.(type) {
+		case *bytes.Buffer:
+			if newAPIError := requestplugin.PassThrough(c, info, nil); newAPIError != nil {
+				return nil, newAPIError
+			}
+			requestBody = convertedRequest.(io.Reader)
+		default:
+			jsonData, err = common.Marshal(convertedRequest)
+			if err != nil {
+				return nil, relaytypes.NewError(err, relaytypes.ErrorCodeConvertRequestFailed, relaytypes.ErrOptionWithSkipRetry())
+			}
+
+			var outboundErr *relaytypes.NewAPIError
+			if jsonData, outboundErr = requestplugin.Outbound(c, info, jsonData); outboundErr != nil {
+				return nil, outboundErr
+			}
+			// apply param override
+			if len(info.ParamOverride) > 0 {
+				jsonData, err = relaycommon.ApplyParamOverrideWithRelayInfo(jsonData, info)
+				if err != nil {
+					return nil, newAPIErrorFromParamOverride(err)
+				}
+			}
+			if newAPIError := requestplugin.Egress(c, info, jsonData); newAPIError != nil {
+				return nil, newAPIError
+			}
+
+		}
+	}
+	if jsonData != nil {
+		err := common.Unmarshal(jsonData, &outbound)
+		if counter, ok := adaptor.(outboundImageCounter); ok && err == nil {
+			outbound.N, err = counter.OutboundImageCount(jsonData)
+		}
+		if err != nil {
+			return nil, relaytypes.NewErrorWithStatusCode(fmt.Errorf("invalid image billing parameters: %w", err), relaytypes.ErrorCodeInvalidRequest, http.StatusBadRequest, relaytypes.ErrOptionWithSkipRetry())
+		}
+		validateQuantity = true
+	}
+	if validateQuantity {
+		quantityRequest := dto.ImageRequest{N: outbound.N}
+		if quantityRequest.N == nil {
+			quantityRequest.N = common.GetPointer(uint(imageCount))
+		}
+		imageCount, err = quantityRequest.ImageCount(false)
+		if err != nil {
+			return nil, relaytypes.NewErrorWithStatusCode(err, relaytypes.ErrorCodeInvalidRequest, http.StatusBadRequest, relaytypes.ErrOptionWithSkipRetry())
+		}
+	}
+	// Record the validated outbound quantity for settlement only. Token-only
+	// tiered expressions ignore the count, so leave ImageRequestCount at zero
+	// for them exactly like PrepareImageBillingForRequest does.
+	if snap := info.TieredBillingSnapshot; !(snap != nil && snap.BillingMode == "tiered_expr" && snap.EstimatedImageCount == nil) {
+		info.ImageRequestCount = imageCount
+		if info.TieredBillingSnapshot == nil || info.TieredBillingSnapshot.BillingMode != "tiered_expr" {
+			if info.PriceData.UsePrice {
+				info.PriceData.AddOtherRatio("n", float64(imageCount))
+			} else {
+				info.PriceData.AddOtherRatio("n", 1)
+			}
+		}
+	}
+	if jsonData != nil {
+		logger.LogDebug(c, "image request body: %s", jsonData)
+		body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
+		if err != nil {
+			return nil, relaytypes.NewError(err, relaytypes.ErrorCodeConvertRequestFailed, relaytypes.ErrOptionWithSkipRetry())
+		}
+		defer closer.Close()
+		requestBody = body
+	}
+
+	statusCodeMappingStr := c.GetString("status_code_mapping")
+
+	resp, err := adaptor.DoRequest(c, info, requestBody)
+	if err != nil {
+		return nil, relaytypes.NewOpenAIError(err, relaytypes.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
+	}
+	var httpResp *http.Response
+	if resp != nil {
+		httpResp = resp.(*http.Response)
+		info.IsStream = info.IsStream || strings.HasPrefix(httpResp.Header.Get("Content-Type"), "text/event-stream")
+		if httpResp.StatusCode != http.StatusOK {
+			if httpResp.StatusCode == http.StatusCreated && info.ApiType == constant.APITypeReplicate {
+				httpResp.StatusCode = http.StatusOK
+			} else {
+				newAPIError := service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+				// reset status code 重置状态码
+				service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+				return nil, newAPIError
+			}
+		}
+	}
+
+	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
+	if newAPIError != nil {
+		// reset status code 重置状态码
+		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+		return nil, newAPIError
+	}
+
+	if usage.(*dto.Usage).TotalTokens == 0 {
+		usage.(*dto.Usage).TotalTokens = 1
+	}
+	if usage.(*dto.Usage).PromptTokens == 0 {
+		usage.(*dto.Usage).PromptTokens = 1
+	}
+
+	return usage.(*dto.Usage), nil
+}
+
+// buildAsyncImageLogContent mirrors the sync ImageHelper tail: the settled
+// count prefers the response-derived BillingImageCount, then the validated
+// outbound RequestedImageCount, then the priced OtherRatios n.
+func buildAsyncImageLogContent(request *dto.ImageRequest, info *relaycommon.RelayInfo) []*common.Message {
+	imageN := info.RequestedImageCount()
+	if info.BillingImageCount != nil {
+		imageN = *info.BillingImageCount
+	} else if count, ok := info.PriceData.OtherRatios()["n"]; ok && info.PriceData.UsePrice && count >= 1 && count <= float64(dto.MaxImageN) {
+		imageN = common.QuotaRound(count)
+	}
+
+	quality := "standard"
+	size := ""
+	if request != nil {
+		size = request.Size
+		if request.Quality != "" {
+			quality = request.Quality
+		}
+	}
+
+	var logContent []*common.Message
+	if len(size) > 0 {
+		logContent = append(logContent, common.NewMessage("Size {{size}}", map[string]any{"size": size}))
+	}
+	if len(quality) > 0 {
+		logContent = append(logContent, common.NewMessage("Quality {{quality}}", map[string]any{"quality": quality}))
+	}
+	if imageN > 0 {
+		logContent = append(logContent, common.NewMessage("Image count {{count}}", map[string]any{"count": imageN}))
+	}
+	return logContent
+}
+
+// resolveAsyncImageActualQuota recomputes the display quota for task.Quota
+// from the settled usage without touching billing. The real deduction happens
+// inside PostTextConsumeQuota (via SettleBilling against FinalPreConsumedQuota);
+// this value only updates the task record, so it must never call
+// PrepareImageBillingForRequest (which would pre-consume again).
+func resolveAsyncImageActualQuota(info *relaycommon.RelayInfo, usage *dto.Usage) int {
+	preConsumed := info.FinalPreConsumedQuota
+	if usage == nil {
+		return preConsumed
+	}
+	prompt := usage.PromptTokens
+	completion := usage.CompletionTokens
+	if usage.TotalTokens == 0 && prompt == 0 && completion == 0 {
+		prompt = 1
+	} else {
+		if prompt == 0 && usage.TotalTokens == 0 {
+			prompt = 1
+		}
+		if usage.TotalTokens == 0 {
+			// Keep TotalTokens floor consistent with ImageHelper for tiered inputs.
+			usage = &dto.Usage{
+				PromptTokens:     prompt,
+				CompletionTokens: completion,
+				TotalTokens:      prompt + completion,
+			}
+		}
+	}
+
+	imageN := info.RequestedImageCount()
+	if info.BillingImageCount != nil {
+		imageN = *info.BillingImageCount
+	} else if count, ok := info.PriceData.OtherRatios()["n"]; ok && info.PriceData.UsePrice && count >= 1 && count <= float64(dto.MaxImageN) {
+		imageN = common.QuotaRound(count)
+	}
+	if imageN < 1 {
+		imageN = 1
+	}
+
+	// Tiered expressions settle exactly through the snapshot; reuse the same
+	// entry point PostTextConsumeQuota uses. Tool-call surcharges on top of a
+	// tiered quota are intentionally omitted here (image tasks rarely carry
+	// them); the consume log remains authoritative.
+	if snap := info.TieredBillingSnapshot; snap != nil && snap.BillingMode == "tiered_expr" {
+		usedVars := billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
+		params := service.BuildTieredTokenParams(usage, false, usedVars)
+		if ok, quota, _ := service.TryTieredSettle(info, params); ok {
+			return quota
+		}
+		return preConsumed
+	}
+
+	groupRatio := info.PriceData.GroupRatioInfo.GroupRatio
+	if info.PriceData.UsePrice {
+		if info.PriceData.FreeModel || groupRatio == 0 || info.PriceData.ModelPrice == 0 {
+			return 0
+		}
+		quota, err := common.QuotaFromFloatStrict(info.PriceData.ModelPrice * common.QuotaPerUnit * groupRatio * float64(imageN))
+		if err != nil {
+			return preConsumed
+		}
+		return quota
+	}
+	// Ratio billing for images settles on the floored token floor (prompt 1,
+	// completion 0) times model/group ratios; upstream cache/image/audio
+	// details and tool surcharges are omitted from this display value.
+	if info.PriceData.ModelRatio == 0 || groupRatio == 0 {
+		return 0
+	}
+	baseTokens := float64(prompt) + float64(completion)*info.PriceData.CompletionRatio
+	quotaFloat := baseTokens * info.PriceData.ModelRatio * groupRatio * info.PriceData.OtherRatioMultiplier()
+	quota, err := common.QuotaFromFloatStrict(quotaFloat)
+	if err != nil {
+		return preConsumed
+	}
+	if quota == 0 {
+		quota = 1
+	}
+	return quota
 }
 
 func selectAsyncImageChannel(c *gin.Context, relayInfo *relaycommon.RelayInfo, retryParam *service.RetryParam, initialChannel *model.Channel) (*model.Channel, *relaytypes.NewAPIError) {

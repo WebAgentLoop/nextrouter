@@ -21,7 +21,9 @@ import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
+import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
+import { topupAmountToUSD } from '@/lib/currency'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
@@ -81,7 +83,15 @@ export function Wallet(props: WalletProps) {
   const [showSubscriptionPanel, setShowSubscriptionPanel] = useState(true)
 
   const { status } = useStatus()
+  const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
+
+  // Calculate effective exchange rate - when display type is USD, use rate of 1
+  const effectiveUsdExchangeRate = useMemo(() => {
+    return currency?.quotaDisplayType === 'USD'
+      ? 1
+      : currency?.usdExchangeRate || 1
+  }, [currency?.quotaDisplayType, currency?.usdExchangeRate])
 
   const {
     amount: paymentAmount,
@@ -283,6 +293,13 @@ export function Wallet(props: WalletProps) {
   const paymentCurrency = isPancakeActive
     ? topupInfo?.waffo_pancake_currency
     : undefined
+  // Map the gateway-specific unit price onto the card's priceRatio so the
+  // displayed charge matches the legacy computation:
+  // topupAmountToUSD(preset) * paymentUnitPrice * topupGroupRatio.
+  const cardPriceRatio =
+    topupAmountToUSD(1) *
+    paymentUnitPrice *
+    (topupInfo?.topup_group_ratio ?? 1)
 
   const handleSubscriptionAvailabilityChange = useCallback(
     (available: boolean) => {
@@ -324,9 +341,8 @@ export function Wallet(props: WalletProps) {
                   redeeming={redeeming}
                   topupLink={topupInfo?.topup_link}
                   loading={topupLoading}
-                  paymentUnitPrice={paymentUnitPrice}
-                  paymentCurrency={paymentCurrency}
-                  topupGroupRatio={topupInfo?.topup_group_ratio ?? 1}
+                  priceRatio={cardPriceRatio}
+                  usdExchangeRate={effectiveUsdExchangeRate}
                   onOpenBilling={() => setBillingDialogOpen(true)}
                   creemProducts={topupInfo?.creem_products}
                   enableCreemTopup={topupInfo?.enable_creem_topup}

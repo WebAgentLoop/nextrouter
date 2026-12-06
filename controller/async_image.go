@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,7 +15,6 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -42,12 +40,6 @@ func SubmitAsyncImageGeneration(c *gin.Context) {
 		return
 	}
 	meta := request.GetTokenCountMeta()
-	if setting.ShouldCheckPromptSensitive() {
-		if contains, words := service.CheckSensitiveText(meta.CombineText); contains {
-			respondAsyncImageError(c, http.StatusBadRequest, "sensitive_words_detected", "sensitive words detected: "+common.LocalLogPreview(strings.Join(words, ", ")))
-			return
-		}
-	}
 	tokens, err := service.EstimateRequestToken(c, meta, relayInfo)
 	if err != nil {
 		respondAsyncImageError(c, http.StatusBadRequest, "count_token_failed", err.Error())

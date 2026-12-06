@@ -10,7 +10,7 @@ import (
 )
 
 func TestAsyncImageChannelSelectionUsesSynchronousCapability(t *testing.T) {
-	const modelName = "agnes-image-2.1-flash"
+	const modelName = "gpt-image-1"
 	channel := &model.Channel{Type: constant.ChannelTypeAdvancedCustom}
 	channel.SetOtherSettings(dto.ChannelOtherSettings{
 		AdvancedCustom: &dto.AdvancedCustomConfig{
