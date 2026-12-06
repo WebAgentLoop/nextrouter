@@ -44,6 +44,7 @@ function Fixture(props: { collapsibleOnMobile?: boolean }) {
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([
     { id: 'status', value: ['enabled'] },
   ])
+  // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: rows,
     columns: [

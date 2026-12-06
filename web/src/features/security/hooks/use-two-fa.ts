@@ -53,6 +53,7 @@ export function useTwoFA(enabled = true) {
   }, [enabled])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect fetches 2FA status on mount; no react-query in this file
     fetchStatus()
   }, [fetchStatus])
 

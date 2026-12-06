@@ -147,6 +147,8 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
   )
   const [mediaOpen, setMediaOpen] = useState(hasMediaPricing)
   useEffect(() => {
+    // Expand media pricing when detected; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (hasMediaPricing) setMediaOpen(true)
   }, [hasMediaPricing])
   const renderPriceVariable = (variable: {

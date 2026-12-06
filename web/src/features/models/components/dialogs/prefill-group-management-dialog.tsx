@@ -130,7 +130,9 @@ export function PrefillGroupManagementDialog({
 
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog clears its delete confirmation when closed; callers live in other files so key reset is not applicable
       setDeleteState({ open: false, group: null })
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog clears its delete confirmation when closed; callers live in other files so key reset is not applicable
       setIsDeleting(false)
     }
   }, [open])

@@ -103,6 +103,7 @@ export function PrefillGroupFormDrawer({
     defaultValues: DEFAULT_FORM_VALUES,
   })
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch returns non-memoizable values consumed directly during render
   const selectedType = form.watch('type')
 
   useEffect(() => {

@@ -31,6 +31,7 @@ const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
 const emptyRows: { id: number }[] = []
 
 function Fixture(props: { empty?: boolean; compact?: boolean }) {
+  // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: props.empty ? emptyRows : rows,
     columns: [{ accessorKey: 'id' }],

@@ -18,8 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
-import { type Table } from '@tanstack/react-table'
-import { useState, useEffect, useCallback } from 'react'
+import type { Table } from '@tanstack/react-table'
+import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { buildSearchParams } from '../lib/filter'
@@ -77,7 +77,16 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     return { startTime: start, endTime: end }
   })
 
-  useEffect(() => {
+  const searchSyncKey = [
+    props.logCategory,
+    String(searchParams.startTime ?? ''),
+    String(searchParams.endTime ?? ''),
+    String(searchParams.channel ?? ''),
+    String(searchParams.filter ?? ''),
+  ].join('|')
+  const [prevSearchSyncKey, setPrevSearchSyncKey] = useState(searchSyncKey)
+  if (prevSearchSyncKey !== searchSyncKey) {
+    setPrevSearchSyncKey(searchSyncKey)
     const { start, end } = getDefaultTimeRange()
     const baseFilters = {
       startTime: searchParams.startTime
@@ -98,15 +107,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
             ...baseFilters,
             ...(searchParams.filter ? { taskId: searchParams.filter } : {}),
           }
-
     setFilters(next)
-  }, [
-    props.logCategory,
-    searchParams.startTime,
-    searchParams.endTime,
-    searchParams.channel,
-    searchParams.filter,
-  ])
+  }
 
   const handleChange = useCallback(
     (field: keyof TaskLogsFilters, value: Date | string | undefined) => {

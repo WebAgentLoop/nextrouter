@@ -60,7 +60,13 @@ afterEach(() => vi.restoreAllMocks())
 
 /** The body a PUT sends over the wire: undefined fields are left out. */
 function sentBody(put: { mock: { calls: unknown[][] } }): unknown {
-  return JSON.parse(JSON.stringify(put.mock.calls[0][1]))
+  const body = structuredClone(
+    put.mock.calls[0][1] as Record<string, unknown>
+  ) as Record<string, unknown>
+  for (const key of Object.keys(body)) {
+    if (body[key] === undefined) delete body[key]
+  }
+  return body
 }
 
 describe('user settings saves across profile and security', () => {

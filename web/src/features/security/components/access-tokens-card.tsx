@@ -89,6 +89,7 @@ export function AccessTokensCard() {
     [catalog]
   )
   const atLimit = !!list && !!catalog && list.items.length >= catalog.max_tokens
+  // eslint-disable-next-line react-hooks/purity
   const now = Date.now()
 
   const confirmRevoke = async () => {

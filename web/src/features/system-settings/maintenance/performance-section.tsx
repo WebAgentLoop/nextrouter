@@ -296,8 +296,11 @@ export function PerformanceSection(props: Props) {
     }
   }
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const diskEnabled = form.watch('performance_setting.disk_cache_enabled')
+  // eslint-disable-next-line react-hooks/incompatible-library
   const monitorEnabled = form.watch('performance_setting.monitor_enabled')
+  // eslint-disable-next-line react-hooks/incompatible-library
   const maxCacheSizeRaw = form.watch(
     'performance_setting.disk_cache_max_size_mb'
   )

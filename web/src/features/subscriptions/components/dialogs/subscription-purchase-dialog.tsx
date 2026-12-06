@@ -70,6 +70,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
 
   useEffect(() => {
     if (props.open && props.epayMethods && props.epayMethods.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset; caller does not use key
       setSelectedEpayMethod(props.epayMethods[0].type)
     } else if (!props.open) {
       setSelectedEpayMethod('')

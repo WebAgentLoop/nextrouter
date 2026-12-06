@@ -114,6 +114,7 @@ export function RedemptionsMutateDrawer({
   useEffect(() => {
     if (!open) {
       form.reset(REDEMPTION_FORM_DEFAULT_VALUES)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset and fetch; caller does not use key and no react-query in this file
       setRedemptionLoadState('idle')
       setLoadedRedemption(null)
       return

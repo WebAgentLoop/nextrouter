@@ -134,8 +134,12 @@ export function ModelMutateDrawer(props: {
     enabled: props.open,
   })
   const vendors = vendorsQuery.data?.data?.items ?? []
+  // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch returns non-memoizable values consumed directly during render
+  const watchedVendorId = form.watch('vendor_id')
+  // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch returns non-memoizable values consumed directly during render
+  const watchedModelName = form.watch('model_name')
   const selectedVendor = vendors.find(
-    (vendor) => vendor.id === form.watch('vendor_id')
+    (vendor) => vendor.id === watchedVendorId
   )
   const modelQuery = useQuery({
     queryKey: modelsQueryKeys.detail(currentRow?.id ?? 0),
@@ -343,7 +347,7 @@ export function ModelMutateDrawer(props: {
                             <FormDescription>
                               {t('The unique identifier for this model')}
                               {isEditing &&
-                                form.watch('model_name') !==
+                                watchedModelName !==
                                   currentRow?.model_name && (
                                   <span className='text-warning mt-1 block'>
                                     {t(

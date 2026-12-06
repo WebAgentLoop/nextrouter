@@ -201,7 +201,9 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
     baselineRef.current = normalized
   }
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const domainFilterMode = form.watch('fetch_setting.domain_filter_mode')
+  // eslint-disable-next-line react-hooks/incompatible-library
   const ipFilterMode = form.watch('fetch_setting.ip_filter_mode')
 
   return (

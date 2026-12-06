@@ -182,7 +182,7 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
     )
   }, [
     filter,
-    i18n.language,
+    i18n,
     keyword,
     props.isCreating,
     props.canBindPlugin,

@@ -103,12 +103,16 @@ export function RequestSimulation(props: RequestSimulationProps) {
   const [headers, setHeaders] = useState('{}')
   const [timeMode, setTimeMode] = useState('current')
   const [fixedTime, setFixedTime] = useState(() => new Date().toISOString())
+  const [fallbackNow] = useState(() => new Date())
   const liveTime = useBillingTime(
     props.expression,
     open && timeMode === 'current'
   )
 
-  const result = useMemo(() => {
+  // Simulation result is recomputed each render; memo not required for correctness.
+  const result = ((): ReturnType<typeof evaluateBillingExpression> | {
+    inputError: string
+  } | null => {
     if (!open) return null
     let requestBody: unknown
     let requestHeaders: unknown
@@ -141,7 +145,7 @@ export function RequestSimulation(props: RequestSimulationProps) {
         inputError: 'Request headers must be a JSON object with string values.',
       }
     }
-    let now = liveTime === undefined ? new Date() : new Date(liveTime)
+    let now = liveTime === undefined ? fallbackNow : new Date(liveTime)
     if (timeMode === 'fixed') {
       if (
         !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(
@@ -179,19 +183,7 @@ export function RequestSimulation(props: RequestSimulationProps) {
         headers: requestHeaders as Record<string, string>,
       },
     })
-  }, [
-    open,
-    imageCount,
-    body,
-    headers,
-    timeMode,
-    fixedTime,
-    liveTime,
-    props.expression,
-    props.tokens,
-    usage,
-    props.usageSchema,
-  ])
+  })()
 
   let error = ''
   if (result && 'inputError' in result) error = t(result.inputError)

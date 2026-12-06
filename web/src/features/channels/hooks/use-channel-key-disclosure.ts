@@ -43,7 +43,11 @@ export function useChannelKeyDisclosure(
   const operation = useRef<AbortController | null>(null)
 
   useEffect(() => {
+    // Reset disclosure when dialog context changes; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDisclosedKey(null)
+    // Reset disclosure when dialog context changes; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsChannelKeyLoading(false)
     return () => {
       operation.current?.abort()

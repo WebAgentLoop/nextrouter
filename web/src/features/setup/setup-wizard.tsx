@@ -90,6 +90,7 @@ export function SetupWizard() {
     mode: 'onBlur',
   })
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const watchedValues = form.watch()
 
   const {

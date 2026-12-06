@@ -265,7 +265,7 @@ export function SidebarModulesSection({
                                 checked={Boolean(field.value)}
                                 onCheckedChange={field.onChange}
                                 disabled={
-                                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                                  // eslint-disable-next-line @typescript-eslint/no-explicit-any, react-hooks/incompatible-library
                                   !form.watch(`${sectionKey}.enabled` as any)
                                 }
                               />

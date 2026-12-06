@@ -639,6 +639,7 @@ export function ChannelMutateDrawer({
   })
 
   // Watch values once for conditional fields and configuration indicators.
+  // eslint-disable-next-line react-hooks/incompatible-library
   const formValues = form.watch()
   const multiKeyMode = formValues.multi_key_mode
   const multiKeyType = formValues.multi_key_type

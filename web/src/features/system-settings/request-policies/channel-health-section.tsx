@@ -245,7 +245,9 @@ export function ChannelHealthSection({
     baselineRef.current = normalizeDefaults(defaultValues)
   }, [defaultValues])
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const autoDisableStatusCodes = form.watch('AutomaticDisableStatusCodes')
+  // eslint-disable-next-line react-hooks/incompatible-library
   const channelTestMode = form.watch('monitor_setting.channel_test_mode')
   let channelTestModeDescription: string
   switch (channelTestMode) {

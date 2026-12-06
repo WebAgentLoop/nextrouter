@@ -73,6 +73,7 @@ export function CheckinSettingsSection({
   })
 
   const { isDirty, isSubmitting } = form.formState
+  // eslint-disable-next-line react-hooks/incompatible-library
   const enabled = form.watch('enabled')
 
   async function onSubmit(values: Values) {

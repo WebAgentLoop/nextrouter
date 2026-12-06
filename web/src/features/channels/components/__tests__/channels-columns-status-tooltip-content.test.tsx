@@ -31,6 +31,7 @@ import { useChannelsColumns } from '../channels-columns'
 import { ChannelsProvider } from '../channels-provider'
 
 function ExampleAutoDisabledStatusCell(props: { channel: Channel }) {
+  // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: [props.channel],
     columns: useChannelsColumns({ enableSelection: false }),

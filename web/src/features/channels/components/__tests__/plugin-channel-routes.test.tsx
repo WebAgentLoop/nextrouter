@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { afterEach, expect, test } from 'vitest'
 
@@ -45,13 +46,13 @@ const routes: PluginRelayRoute[] = [
   },
 ]
 
-let form: ReturnType<typeof useForm<ChannelFormValues>>
+let form: ReturnType<typeof useForm<ChannelFormValues>> | undefined
 
 function Harness(props: {
   toggles?: Record<string, boolean>
   disabled?: boolean
 }) {
-  form = useForm<ChannelFormValues>({
+  const hookForm = useForm<ChannelFormValues>({
     defaultValues: {
       ...CHANNEL_FORM_DEFAULT_VALUES,
       type: 61,
@@ -59,8 +60,11 @@ function Harness(props: {
       plugin_routes: props.toggles ?? {},
     },
   })
+  useEffect(() => {
+    form = hookForm
+  }, [hookForm])
   return (
-    <FormProvider {...form}>
+    <FormProvider {...hookForm}>
       <PluginChannelRoutes routes={routes} disabled={props.disabled} />
     </FormProvider>
   )
@@ -68,6 +72,7 @@ function Harness(props: {
 
 /** The plugin_routes the channel would save. */
 function savedRoutes(): unknown {
+  if (!form) throw new Error('form not ready')
   const payload = transformFormDataToCreatePayload(form.getValues())
   return JSON.parse(payload.channel.settings ?? '{}').plugin_routes
 }

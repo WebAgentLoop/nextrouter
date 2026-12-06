@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -60,17 +61,20 @@ const schema: RequestPluginConfigSchema = {
 
 const models = ['gpt-5', 'claude-opus-4-7', 'custom-model']
 
-let form: ReturnType<typeof useForm<ChannelFormValues>>
+let form: ReturnType<typeof useForm<ChannelFormValues>> | undefined
 
 function Harness(props: { config?: Record<string, unknown> }) {
-  form = useForm<ChannelFormValues>({
+  const hookForm = useForm<ChannelFormValues>({
     defaultValues: {
       ...CHANNEL_FORM_DEFAULT_VALUES,
       plugin_config: props.config ?? {},
     },
   })
+  useEffect(() => {
+    form = hookForm
+  }, [hookForm])
   return (
-    <FormProvider {...form}>
+    <FormProvider {...hookForm}>
       <ChannelPluginConfigFields
         pluginKey='vendor-x'
         schema={schema}
@@ -82,6 +86,7 @@ function Harness(props: { config?: Record<string, unknown> }) {
 
 /** What the channel would save, as the drawer converts it on submit. */
 function savedConfig() {
+  if (!form) throw new Error('form not ready')
   const draft = form.getValues('plugin_config_draft')
   return draft
     ? fromRequestPluginConfigDraft(schema, draft).config

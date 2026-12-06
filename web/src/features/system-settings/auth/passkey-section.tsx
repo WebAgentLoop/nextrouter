@@ -331,12 +331,16 @@ export function PasskeySection(props: PasskeySectionProps) {
 
   const removedDomains = pendingDomainChange?.preview.removed_rp_ids ?? []
 
+  // form.handleSubmit reads refs during render; create handler once per render.
+  // eslint-disable-next-line react-hooks/refs
+  const handleFormSubmit = form.handleSubmit(onSubmit)
+
   return (
     <SettingsSection title={t('Passkey Authentication')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleFormSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={handleFormSubmit}
             isSaving={isSaving}
           />
           <FormField

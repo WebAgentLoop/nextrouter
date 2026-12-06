@@ -63,6 +63,7 @@ function Fixture(props: {
 }) {
   const columns = useCommonLogsColumns(props.admin ?? true, false)
   const context = useUsageLogsContext()
+  // eslint-disable-next-line react-hooks/incompatible-library -- useReactTable returns non-memoizable helpers; test-only usage with static data
   const table = useReactTable({
     data: props.logs ?? [log],
     columns,

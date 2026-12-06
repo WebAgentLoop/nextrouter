@@ -232,6 +232,8 @@ function PricingRuleCard(
     ids.has(issue.id.split(':')[0])
   )
   useEffect(() => {
+    // Auto-expand when issues appear; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (hasIssues) setOpen(true)
   }, [hasIssues])
 

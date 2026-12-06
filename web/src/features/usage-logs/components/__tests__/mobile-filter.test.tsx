@@ -59,6 +59,7 @@ beforeEach(() => {
 })
 
 function Fixture() {
+  // eslint-disable-next-line react-hooks/incompatible-library -- useReactTable returns non-memoizable helpers; test-only usage with static data
   const table = useReactTable({
     data: [],
     columns: [],
@@ -187,6 +188,7 @@ it('keeps all quick actions visible without opening a menu', async () => {
 })
 
 function LoadingFixture(props: { loading: boolean; onSearch: () => void }) {
+  // eslint-disable-next-line react-hooks/incompatible-library -- useReactTable returns non-memoizable helpers; test-only usage with static data
   const table = useReactTable({
     data: [],
     columns: [],
@@ -229,6 +231,7 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
 
 it('places the end action between Search and View on desktop', () => {
   function DesktopFixture() {
+    // eslint-disable-next-line react-hooks/incompatible-library -- useReactTable returns non-memoizable helpers; test-only usage with static data
     const table = useReactTable({
       data: [],
       columns: [],

@@ -44,6 +44,7 @@ export function TwoFADisableDialog(props: TwoFADisableDialogProps) {
   const cancel = security.cancel
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset; caller does not use key
     setConfirmed(false)
     if (!props.open) cancel()
   }, [props.open, security.sessionKey, cancel])

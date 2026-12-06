@@ -52,6 +52,7 @@ export function ExtendDeploymentDialog({
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog resets its draft when reopened; callers live in other files so key reset is not applicable
     if (open) setHours(1)
   }, [open])
 

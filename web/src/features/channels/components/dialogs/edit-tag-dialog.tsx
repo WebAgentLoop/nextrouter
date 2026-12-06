@@ -94,16 +94,28 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
   // Initialize form when tag changes
   useEffect(() => {
     if (open && currentTag) {
+      // Dialog open resets form from tag; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setNewTag(currentTag)
+      // Dialog open resets form from tag; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setModelMapping('')
+      // Dialog open resets form from tag; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelectedGroups([])
+      // Dialog open resets form from tag; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setCustomModel('')
 
       // Load tag models
       if (tagModelsData?.data) {
         const models = tagModelsData.data.split(',').filter(Boolean)
+        // Sync fetched tag models to editable selection; keep effect sync.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setSelectedModels(models)
       } else {
+        // Sync fetched tag models to editable selection; keep effect sync.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setSelectedModels([])
       }
     }

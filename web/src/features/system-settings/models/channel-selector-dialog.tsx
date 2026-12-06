@@ -87,6 +87,8 @@ export function ChannelSelectorDialog({
 
   useEffect(() => {
     if (!selectedChannelIds.length) {
+      // Sync selected ids to row selection; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRowSelection({})
       return
     }
@@ -100,6 +102,8 @@ export function ChannelSelectorDialog({
       }
     })
 
+    // Sync selected ids to row selection; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRowSelection(newSelection)
   }, [selectedChannelIds, channels])
 

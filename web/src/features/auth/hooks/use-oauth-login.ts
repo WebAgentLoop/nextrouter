@@ -49,6 +49,7 @@ export function useOAuthLogin(
   const githubTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect syncs translated button text and clears login timeout; no react-query in this file
     setGithubButtonText(t('Continue with GitHub'))
 
     return () => {

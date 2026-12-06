@@ -72,6 +72,7 @@ export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
   // server; it is re-seeded whenever the dialog opens with fresh server data.
   useEffect(() => {
     if (props.open && sourcesQuery.data) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reseed from query data; caller does not use key
       setDraft(
         sourcesQuery.data.map((source) => ({ ...source, rowId: makeRowId() }))
       )

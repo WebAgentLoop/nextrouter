@@ -106,6 +106,8 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     try {
       const parsed = JSON.parse(data || '[]')
       if (Array.isArray(parsed)) {
+        // Sync external data to editable list; keep effect sync.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setFaqList(
           parsed.map((item, idx) => ({
             ...item,
@@ -114,11 +116,15 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
         )
       }
     } catch {
+      // Sync external data to editable list; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setFaqList([])
     }
   }, [data])
 
   useEffect(() => {
+    // Sync enabled prop to toggle state; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsEnabled(enabled)
   }, [enabled])
 

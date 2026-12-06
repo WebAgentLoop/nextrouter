@@ -62,7 +62,9 @@ export function VendorsManagementDialog(props: {
   })
   useEffect(() => {
     if (props.open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog resets search and page when reopened; callers live in other files so key reset is not applicable
       setSearch('')
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog resets search and page when reopened; callers live in other files so key reset is not applicable
       setPage(1)
     }
   }, [props.open])

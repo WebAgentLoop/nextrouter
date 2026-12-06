@@ -67,15 +67,18 @@ export function ModelCharts(props: ModelChartsProps) {
   const [activeTab, setActiveTab] = useState<ModelAnalyticsChartTab>(
     props.defaultChartTab ?? 'trend'
   )
+  const [prevDefaultChartTab, setPrevDefaultChartTab] = useState(
+    props.defaultChartTab
+  )
+  if (props.defaultChartTab !== prevDefaultChartTab) {
+    setPrevDefaultChartTab(props.defaultChartTab)
+    if (props.defaultChartTab) setActiveTab(props.defaultChartTab)
+  }
   const [themeReady, setThemeReady] = useState(false)
   const themeManagerRef = useRef<
     (typeof import('@visactor/vchart'))['ThemeManager'] | null
   >(null)
   const timeGranularity = props.timeGranularity ?? DEFAULT_TIME_GRANULARITY
-
-  useEffect(() => {
-    if (props.defaultChartTab) setActiveTab(props.defaultChartTab)
-  }, [props.defaultChartTab])
 
   useEffect(() => {
     const updateTheme = async () => {

@@ -36,6 +36,8 @@ export function TicketSection(props: TicketSectionProps) {
   const [isEnabled, setIsEnabled] = useState(props.enabled)
 
   useEffect(() => {
+    // Sync enabled prop to toggle state; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsEnabled(props.enabled)
   }, [props.enabled])
 

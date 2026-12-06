@@ -215,6 +215,8 @@ export function useChannelPriorityOrder(props: {
   }
 
   useEffect(() => {
+    // View/filter/page changes cancel a pending gesture, but not an in-flight save.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     cancel()
     // View/filter/page changes cancel a pending gesture, but not an in-flight save.
   }, [props.scope, props.enabled, cancel])

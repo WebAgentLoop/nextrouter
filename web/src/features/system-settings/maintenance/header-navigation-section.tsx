@@ -283,6 +283,7 @@ export function HeaderNavigationSection({
                           <Switch
                             checked={field.value}
                             onCheckedChange={field.onChange}
+                            // eslint-disable-next-line react-hooks/incompatible-library
                             disabled={!form.watch(module.requireAuthDependsOn)}
                           />
                         </FormControl>

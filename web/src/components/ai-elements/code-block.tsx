@@ -331,21 +331,6 @@ function CodeMirrorCodeView({
   const onChangeRef = useRef(onChange)
   const onKeyDownRef = useRef(onKeyDown)
   const editorMinHeight = `${Math.max(4, rows) * 1.5 + 2}rem`
-  // onKeyDown is delivered through a ref so a new handler identity from the
-  // parent (recreated on every keystroke-driven render) does not invalidate
-  // the extensions and tear down the EditorView, which would reset the cursor
-  // to the document start and make typing appear right-to-left.
-  const editorExtensions = useMemo(
-    () =>
-      getCodeMirrorExtensions({
-        language,
-        onKeyDown: (event) => onKeyDownRef.current?.(event),
-        placeholder,
-        readOnly,
-        showLineNumbers,
-      }),
-    [language, placeholder, readOnly, showLineNumbers]
-  )
 
   useEffect(() => {
     onChangeRef.current = onChange
@@ -358,6 +343,19 @@ function CodeMirrorCodeView({
       return
     }
 
+    // Build extensions here (not in useMemo) so the keydown path can read the
+    // latest handler through a ref without touching refs during render.
+    // A new handler identity from the parent (recreated on every
+    // keystroke-driven render) therefore does not tear down the EditorView,
+    // which would reset the cursor to the document start and make typing
+    // appear right-to-left.
+    const editorExtensions = getCodeMirrorExtensions({
+      language,
+      onKeyDown: (event) => onKeyDownRef.current?.(event),
+      placeholder,
+      readOnly,
+      showLineNumbers,
+    })
     const editorView = new EditorView({
       doc: initialValueRef.current,
       extensions: [
@@ -379,7 +377,7 @@ function CodeMirrorCodeView({
       editorView.destroy()
       editorViewRef.current = null
     }
-  }, [autoFocus, editorExtensions])
+  }, [autoFocus, language, placeholder, readOnly, showLineNumbers])
 
   useEffect(() => {
     // Track the latest value so a future editor rebuild (e.g. language change)

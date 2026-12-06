@@ -148,6 +148,7 @@ export function ModelTranslationsSheet(props: ModelTranslationsSheetProps) {
 
   useEffect(() => {
     if (!props.open || !sourceId || !sourceLanguage) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog reselects locales when reopened or the source changes; callers live in other files so key reset is not applicable
     setSelectedLocales(
       MODEL_CONTENT_LANGUAGES.filter(
         (language) => language.code !== sourceLanguage

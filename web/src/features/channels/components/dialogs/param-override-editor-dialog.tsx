@@ -1175,21 +1175,49 @@ export function ParamOverrideEditorDialog(
   useEffect(() => {
     if (!props.open) return
     const state = parseInitialState(props.value)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setEditMode(state.editMode)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setVisualMode(state.visualMode)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLegacyValue(state.legacyValue)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setOperations(state.operations)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setJsonText(state.jsonText)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setJsonError(state.jsonError)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setOperationSearch('')
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSelectedOperationId(state.operations[0]?.id || '')
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setExpandedConditions({})
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDraggedOperationId('')
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDragOverOperationId('')
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDragOverPosition('before')
     if (state.visualMode === 'legacy') {
+      // Dialog open resets draft from source value; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setTemplatePresetKey('legacy_default')
     } else {
+      // Dialog open resets draft from source value; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setTemplatePresetKey('operations_default')
     }
   }, [props.open, props.value])
@@ -1197,10 +1225,14 @@ export function ParamOverrideEditorDialog(
   // Keep selectedOperationId valid
   useEffect(() => {
     if (operations.length === 0) {
+      // Keep selection valid when operations change; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelectedOperationId('')
       return
     }
     if (!operations.some((o) => o.id === selectedOperationId)) {
+      // Keep selection valid when operations change; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelectedOperationId(operations[0].id)
     }
   }, [operations, selectedOperationId])

@@ -129,11 +129,13 @@ export function Wallet(props: WalletProps) {
   }, [])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect fetches user on mount; no react-query in this file
     fetchUser()
   }, [fetchUser])
 
   useEffect(() => {
     if (props.initialShowHistory) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- effect opens history from initial prop; no react-query in this file
       setBillingDialogOpen(true)
       window.history.replaceState({}, '', window.location.pathname)
     }

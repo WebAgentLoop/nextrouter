@@ -102,7 +102,7 @@ export function Agent() {
         checkedInToday,
       })
     },
-    [i18n.language, i18n.resolvedLanguage, systemStatus?.checkin_enabled]
+    [i18n.language, i18n.resolvedLanguage, systemStatus]
   )
 
   const { run, regenerate, editMessage, stop, isGenerating } = useAgentRun({

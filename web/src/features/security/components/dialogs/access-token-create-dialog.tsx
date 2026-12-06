@@ -63,6 +63,7 @@ export function AccessTokenCreateDialog(props: AccessTokenCreateDialogProps) {
     resolver: zodResolver(accessTokenFormSchema),
     defaultValues: defaultAccessTokenFormValues,
   })
+  // eslint-disable-next-line react-hooks/incompatible-library
   const expiry = form.watch('expiry')
   const groups = accessTokenPermissionGroups(props.catalog)
 

@@ -336,6 +336,8 @@ export function ChannelsTable() {
     hasPermission(user, 'channel', 'write')
   const reorderActive = reorderEnabled && canReorder
   useEffect(() => {
+    // Reset reorder toggle when reordering becomes unavailable; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (!canReorder) setReorderEnabled(false)
   }, [canReorder])
   const reorderScope = JSON.stringify([

@@ -498,6 +498,8 @@ function GroupPricingTable({
       userUsableGroups,
       topupGroupRatio
     )
+    // Sync external ratios to editable rows; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRows((currentRows) => {
       if (groupPricingSignature(currentRows) === incomingSignature) {
         return currentRows
@@ -1162,12 +1164,20 @@ function GroupOverrideDialog({
 
   useEffect(() => {
     if (!open) {
+      // Dialog closed resets draft; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setTargetGroup(null)
+      // Dialog closed resets draft; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRatio('')
       return
     }
 
+    // Dialog open resets draft from edit data; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setTargetGroup(editData?.targetGroup ?? null)
+    // Dialog open resets draft from edit data; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRatio(editData ? String(editData.ratio) : '')
   }, [editData, open])
 

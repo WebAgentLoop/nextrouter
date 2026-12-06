@@ -183,6 +183,8 @@ export function RatioSettingsCard({
     useState<ModelPricingConfig | null>(null)
   useEffect(() => {
     if (!pricingBaseline && pricingQuery.data) {
+      // Sync pricing baseline from query once data arrives; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPricingBaseline(pricingQuery.data)
     }
   }, [pricingBaseline, pricingQuery.data])
@@ -223,7 +225,7 @@ export function RatioSettingsCard({
     onError: (error) => handleServerError(error),
   })
 
-  const modelNormalizedDefaults = useRef({
+  const initialModelNormalized = {
     ModelPrice: normalizeJsonString(modelDefaults.ModelPrice),
     ModelRatio: normalizeJsonString(modelDefaults.ModelRatio),
     CacheRatio: normalizeJsonString(modelDefaults.CacheRatio),
@@ -238,9 +240,10 @@ export function RatioSettingsCard({
     BillingMode: normalizeJsonString(modelDefaults.BillingMode),
     BillingExpr: normalizeJsonString(modelDefaults.BillingExpr),
     PluginBillingExpr: normalizeJsonString(modelDefaults.PluginBillingExpr),
-  })
+  }
+  const modelNormalizedDefaults = useRef(initialModelNormalized)
   const [savedModelValues, setSavedModelValues] = useState(
-    modelNormalizedDefaults.current
+    initialModelNormalized
   )
 
   const groupNormalizedDefaults = useRef({
@@ -448,7 +451,7 @@ export function RatioSettingsCard({
 
   const handleResetRatios = useCallback(() => {
     setConfirmOpen(true)
-  }, [])
+  }, [setConfirmOpen])
 
   const { mutate: resetMutate } = resetMutation
   const handleConfirmReset = useCallback(() => {

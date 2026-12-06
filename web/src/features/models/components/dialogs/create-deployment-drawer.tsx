@@ -134,6 +134,7 @@ export function CreateDeploymentDrawer({
     },
   })
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- react-hook-form watch returns non-memoizable values consumed directly during render
   const hardwareId = form.watch('hardware_id')
   const gpuCount = toNumber(form.watch('gpus_per_container'), 1)
   const locationIds = form.watch('location_ids')

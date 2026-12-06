@@ -47,6 +47,7 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
   const cancel = security.cancel
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset; caller does not use key
     setConfirmation('')
     if (!props.open) cancel()
   }, [props.open, props.username, security.sessionKey, cancel])

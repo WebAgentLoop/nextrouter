@@ -89,6 +89,7 @@ export function useExaMcp() {
 
   useEffect(() => disconnect, [disconnect])
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect connects external MCP on mount; no react-query in this file
     void connect()
   }, [connect])
 

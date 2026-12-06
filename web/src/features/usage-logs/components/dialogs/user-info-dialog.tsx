@@ -73,6 +73,7 @@ export function UserInfoDialog({
 
   useEffect(() => {
     if (open && userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetches user details when the dialog opens; this file does not use react-query so the fetch stays in the effect
       fetchUserInfo(userId)
     }
   }, [open, userId, fetchUserInfo])

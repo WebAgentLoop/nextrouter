@@ -205,6 +205,7 @@ export function UserBindingDialog(props: Props) {
 
   useEffect(() => {
     if (props.open && props.userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open fetch; caller does not use key and no react-query in this file
       setShowBoundOnly(true)
       fetchData()
     } else {

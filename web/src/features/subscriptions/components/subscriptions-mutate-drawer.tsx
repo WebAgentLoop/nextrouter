@@ -150,6 +150,7 @@ export function SubscriptionsMutateDrawer({
     }
   }, [open, currentRow, form])
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const durationUnit = form.watch('duration_unit')
   const resetPeriod = form.watch('quota_reset_period')
   // Gate "+ Create on Pancake" on the same checks the mint handler runs.

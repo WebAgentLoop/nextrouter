@@ -78,6 +78,7 @@ function PluginCardHarness({
   item: TaskPluginListItem
   kind?: PluginKind
 }) {
+  // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: [item],
     columns: stubColumns,

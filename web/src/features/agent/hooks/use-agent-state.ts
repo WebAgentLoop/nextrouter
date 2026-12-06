@@ -75,7 +75,7 @@ export function useAgentState() {
   const latestMessagesRef = useRef<AgentMessage[]>(messages)
   const hasLoadedRef = useRef(false)
   const activeSessionIdRef = useRef<string | null>(null)
-  const sessionCreatedAtRef = useRef<number>(Date.now())
+  const sessionCreatedAtRef = useRef<number>(0)
   const titleCustomRef = useRef(false)
   const sessionTitleRef = useRef<string>(DEFAULT_SESSION_TITLE)
   const statusRef = useRef<AgentRunStatus>(status)

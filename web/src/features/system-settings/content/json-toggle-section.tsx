@@ -161,13 +161,16 @@ export function JsonToggleSection({
     }
   }
 
+  // form.handleSubmit reads refs during render; create handler once per render.
+  // eslint-disable-next-line react-hooks/refs
+  const handleFormSubmit = form.handleSubmit(onSubmit)
+
   return (
     <SettingsAccordion value={value} title={title}>
       <Form {...form}>
-        {/* eslint-disable-next-line react-hooks/refs */}
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleFormSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={handleFormSubmit}
             isSaving={updateOption.isPending}
             saveLabel={submitLabel}
           />

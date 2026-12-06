@@ -96,6 +96,8 @@ export function ChannelConfiguration(props: ChannelConfigurationProps) {
   const { t } = useTranslation()
   const [visited, setVisited] = useState(() => new Set([props.section]))
   useEffect(() => {
+    // Track visited sections for tab state; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setVisited((previous) => {
       if (previous.has(props.section)) return previous
       return new Set([...previous, props.section])

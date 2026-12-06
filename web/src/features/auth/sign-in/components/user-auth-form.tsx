@@ -123,13 +123,16 @@ export function UserAuthForm({
   const hasAlternativeLogin =
     passkeyLoginEnabled || hasWeChatLogin || hasOAuthLogin
 
-  useEffect(() => {
+  const [prevRequiresLegalConsent, setPrevRequiresLegalConsent] =
+    useState(true)
+  if (prevRequiresLegalConsent !== requiresLegalConsent) {
+    setPrevRequiresLegalConsent(requiresLegalConsent)
     if (requiresLegalConsent) {
       setAgreedToLegal(false)
     } else {
       setAgreedToLegal(true)
     }
-  }, [requiresLegalConsent])
+  }
 
   useEffect(() => {
     detectPasskeySupport()

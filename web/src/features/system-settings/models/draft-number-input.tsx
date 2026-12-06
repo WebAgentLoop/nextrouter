@@ -68,6 +68,8 @@ export function DraftNumberInput({
 
   useEffect(() => {
     if (!focused) {
+      // Sync external value to draft when blurred; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDraft(formatNumberDraft(value))
     }
   }, [focused, value])

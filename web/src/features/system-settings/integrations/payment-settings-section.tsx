@@ -820,6 +820,7 @@ export function PaymentSettingsSection({
     }
   }
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const currentFormValues = form.watch()
   const waffoValues: WaffoSettingsValues = {
     WaffoEnabled: currentFormValues.WaffoEnabled,

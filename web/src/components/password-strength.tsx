@@ -198,9 +198,12 @@ export function PasswordStrength(props: PasswordStrengthProps) {
     value,
   ])
 
+  if (!announcement && settledAnnouncement !== '') {
+    setSettledAnnouncement('')
+  }
+
   useEffect(() => {
     if (!announcement) {
-      setSettledAnnouncement('')
       return
     }
 

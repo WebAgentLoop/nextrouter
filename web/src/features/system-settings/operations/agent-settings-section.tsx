@@ -111,10 +111,15 @@ export function AgentSettingsSection(props: AgentSettingsSectionProps) {
       .map((group) => ({ value: group, label: group }))
   }, [groupsQuery.data, props.autoGroups])
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const systemPrompt = form.watch('system_prompt')
+  // eslint-disable-next-line react-hooks/incompatible-library
   const temperature = form.watch('temperature')
+  // eslint-disable-next-line react-hooks/incompatible-library
   const maxTokens = form.watch('max_tokens')
+  // eslint-disable-next-line react-hooks/incompatible-library
   const selectedModel = form.watch('default_model')
+  // eslint-disable-next-line react-hooks/incompatible-library
   const selectedGroup = form.watch('default_group')
   const modelUnavailable =
     selectedModel !== '' &&

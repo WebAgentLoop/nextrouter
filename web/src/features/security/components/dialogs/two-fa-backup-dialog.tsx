@@ -43,6 +43,7 @@ export function TwoFABackupDialog(props: TwoFABackupDialogProps) {
   const cancel = security.cancel
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset; caller does not use key
     setBackupCodes([])
     if (!props.open) cancel()
   }, [props.open, security.sessionKey, cancel])

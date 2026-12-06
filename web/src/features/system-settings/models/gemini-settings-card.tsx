@@ -189,6 +189,7 @@ export function GeminiSettingsCard({ defaultValues }: GeminiSettingsCardProps) {
     form.reset(buildFormDefaults(defaultValues))
   }, [defaultValues, form])
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const isAdapterEnabled = form.watch('gemini.thinking_adapter_enabled')
 
   const onSubmit = async (values: GeminiSettingsFormValues) => {

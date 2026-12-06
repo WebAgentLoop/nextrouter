@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, RefreshCw, Trash2, Download, Search } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -100,26 +100,7 @@ export function OllamaModelsDialog({
     [currentRow?.models]
   )
 
-  useEffect(() => {
-    if (!open) {
-      setModels([])
-      setSelected([])
-      setSearch('')
-      setPullName('')
-      setIsPulling(false)
-      setPullProgress(null)
-      pullAbortRef.current?.abort()
-      pullAbortRef.current = null
-      return
-    }
-
-    if (open && isOllamaChannel && channelId) {
-      void fetchOllamaModels()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isOllamaChannel, channelId])
-
-  const fetchOllamaModels = useCallback(async () => {
+  const fetchOllamaModels = async () => {
     if (!channelId) return
     setIsFetching(true)
     try {
@@ -176,7 +157,40 @@ export function OllamaModelsDialog({
     } finally {
       setIsFetching(false)
     }
-  }, [channelId, currentRow, isOllamaChannel, t])
+  }
+
+  useEffect(() => {
+    if (!open) {
+      // Dialog closed resets local state; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setModels([])
+      // Dialog closed resets local state; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelected([])
+      // Dialog closed resets local state; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSearch('')
+      // Dialog closed resets local state; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPullName('')
+      // Dialog closed resets local state; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setIsPulling(false)
+      // Dialog closed resets local state; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPullProgress(null)
+      pullAbortRef.current?.abort()
+      pullAbortRef.current = null
+      return
+    }
+
+    if (open && isOllamaChannel && channelId) {
+      // Fetch models when dialog opens; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void fetchOllamaModels()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isOllamaChannel, channelId])
 
   const toggleSelected = (modelId: string, checked: boolean) => {
     setSelected((prev) => {

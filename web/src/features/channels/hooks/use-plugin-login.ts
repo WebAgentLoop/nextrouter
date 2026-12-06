@@ -110,6 +110,8 @@ export function usePluginLogin(options: UsePluginLoginOptions) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (deviceExpiresAt === null) return
+    // Countdown ticker subscribes to clock; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)

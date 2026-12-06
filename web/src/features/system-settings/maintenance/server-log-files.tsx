@@ -93,7 +93,9 @@ export function ServerLogFiles() {
   }, [])
 
   useEffect(() => {
-    fetchServerLogInfo()
+    // Fetch server log info on mount; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void fetchServerLogInfo()
   }, [fetchServerLogInfo])
 
   const cleanupServerLogFiles = async () => {

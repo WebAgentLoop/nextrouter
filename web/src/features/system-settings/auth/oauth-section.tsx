@@ -378,15 +378,19 @@ export function OAuthSection(props: OAuthSectionProps) {
     toast.success(t('Form reset to saved values'))
   }
 
+  // form.handleSubmit reads refs during render; create handler once per render.
+  // eslint-disable-next-line react-hooks/refs
+  const handleFormSubmit = form.handleSubmit(onSubmit)
+
   return (
     <>
       <FormNavigationGuard when={form.formState.isDirty} />
 
       <SettingsSection title={t('OAuth Integrations')}>
         <Form {...form}>
-          <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+          <SettingsForm onSubmit={handleFormSubmit}>
             <SettingsPageFormActions
-              onSave={form.handleSubmit(onSubmit)}
+              onSave={handleFormSubmit}
               onReset={handleReset}
               isSaving={form.formState.isSubmitting}
               isResetDisabled={!form.formState.isDirty}

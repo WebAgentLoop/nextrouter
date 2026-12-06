@@ -135,6 +135,7 @@ export function GrokSettingsCard(props: Props) {
     form.reset(buildFormDefaults(normalized))
   }
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const enabled = form.watch('grok.violation_deduction_enabled')
 
   return (

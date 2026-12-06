@@ -44,6 +44,8 @@ export function useThemeRadiusPx(
   const [radius, setRadius] = useState<number | undefined>()
 
   useEffect(() => {
+    // DOM probe requires layout effect; sync measured radius after paint.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRadius(resolveThemeRadiusPx(cssVariable))
   }, [cssVariable, refreshKey])
 

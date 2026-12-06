@@ -107,6 +107,7 @@ export function SignUpForm({
     name: 'confirmPassword',
   })
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const emailValue = form.watch('email')
   const emailVerificationRequired = !!status?.email_verification
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)

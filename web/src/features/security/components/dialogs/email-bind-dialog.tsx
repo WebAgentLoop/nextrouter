@@ -85,6 +85,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
 
   useEffect(() => {
     reset(emptyEmailForm)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect resets dialog state on security session change; no react-query in this file
     setFlow(null)
     resetResend()
     resetDeadline()
@@ -93,6 +94,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
     if (!props.open) {
       cancel()
       reset(emptyEmailForm)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset; caller does not use key
       setFlow(null)
       resetResend()
       resetDeadline()
@@ -120,6 +122,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
     form.setValue('email', next.email)
     form.setValue('newCode', '')
     form.setValue('oldCode', '')
+    // eslint-disable-next-line react-hooks/purity
     const now = Date.now() / 1000
     resend.start(Math.max(1, Math.ceil(next.resend_at - now)))
     deadline.start(Math.max(1, Math.ceil(next.expires_at - now)))

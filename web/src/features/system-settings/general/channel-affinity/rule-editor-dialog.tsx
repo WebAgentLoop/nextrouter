@@ -481,6 +481,7 @@ export function RuleEditorDialog(props: Props) {
               </Label>
               <JsonCodeEditor
                 id='channel-affinity-param-override-template'
+                // eslint-disable-next-line react-hooks/incompatible-library
                 value={form.watch('param_override_template_json') || ''}
                 onChange={(value) =>
                   form.setValue('param_override_template_json', value, {

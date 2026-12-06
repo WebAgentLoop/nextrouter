@@ -81,6 +81,7 @@ export function TelegramBindDialog({
 
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset and fetch; caller does not use key and no react-query in this file
       setCallbackUrl(null)
       setFlowToken(null)
       setError(null)

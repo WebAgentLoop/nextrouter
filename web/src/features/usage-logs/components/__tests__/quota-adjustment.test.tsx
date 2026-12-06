@@ -63,6 +63,7 @@ vi.hoisted(() => {
 afterAll(() => vi.unstubAllGlobals())
 
 function QuotaLogPreview(props: { log: UsageLog }) {
+  // eslint-disable-next-line react-hooks/incompatible-library -- useReactTable returns non-memoizable helpers; test-only usage with static data
   const table = useReactTable({
     data: [props.log],
     columns: useCommonLogsColumns(false, false),

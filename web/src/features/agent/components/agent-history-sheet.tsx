@@ -61,6 +61,7 @@ export function AgentHistorySheet({
 
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset; caller does not use key
       setRenamingId(null)
     }
   }, [open])

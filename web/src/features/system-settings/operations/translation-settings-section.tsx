@@ -148,6 +148,7 @@ export function TranslationSettingsSection(
               </FormDescription>
             </SettingsSwitchContent>
             <Switch
+              // eslint-disable-next-line react-hooks/incompatible-library
               checked={form.watch('enabled')}
               onCheckedChange={(checked) =>
                 form.setValue('enabled', checked, { shouldDirty: true })

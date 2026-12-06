@@ -180,13 +180,16 @@ export function ClaudeSettingsCard({ defaultValues }: ClaudeSettingsCardProps) {
     }
   }
 
+  // form.handleSubmit reads refs during render; create handler once per render.
+  // eslint-disable-next-line react-hooks/refs
+  const handleFormSubmit = form.handleSubmit(onSubmit)
+
   return (
     <SettingsSection title={t('Claude')}>
       <Form {...form}>
-        {/* eslint-disable-next-line react-hooks/refs */}
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleFormSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={handleFormSubmit}
             isSaving={updateOption.isPending}
           />
           <FormField

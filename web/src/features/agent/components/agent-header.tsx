@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Check, History, Pencil, Plus, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -43,12 +43,13 @@ export function AgentHeader({
   const { t } = useTranslation()
   const [isEditing, setIsEditing] = useState(false)
   const [draft, setDraft] = useState(sessionTitle)
-
-  useEffect(() => {
+  const [prevSessionTitle, setPrevSessionTitle] = useState(sessionTitle)
+  if (prevSessionTitle !== sessionTitle) {
+    setPrevSessionTitle(sessionTitle)
     if (!isEditing) {
       setDraft(sessionTitle)
     }
-  }, [sessionTitle, isEditing])
+  }
 
   const commitRename = () => {
     const trimmed = draft.trim()

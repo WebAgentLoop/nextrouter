@@ -222,12 +222,17 @@ export function FloatingWindow(props: FloatingWindowProps) {
     size: { width: number; height: number }
   } | null>(null)
 
-  useEffect(() => {
-    if (props.expandRequest === undefined) return
-    setState((previous) =>
-      previous.collapsed ? { ...previous, collapsed: false } : previous
-    )
-  }, [props.expandRequest])
+  const [prevExpandRequest, setPrevExpandRequest] = useState(
+    props.expandRequest
+  )
+  if (prevExpandRequest !== props.expandRequest) {
+    setPrevExpandRequest(props.expandRequest)
+    if (props.expandRequest !== undefined) {
+      setState((previous) =>
+        previous.collapsed ? { ...previous, collapsed: false } : previous
+      )
+    }
+  }
 
   useEffect(() => {
     if (!props.storageKey) return

@@ -137,16 +137,6 @@ export function MultiKeyManageDialog({
       : bodyRef.current
   }
 
-  // Reset and load data when dialog opens
-  useEffect(() => {
-    if (open && currentRow) {
-      setCurrentPage(1)
-      setStatusFilter(null)
-      loadKeyStatus(1, pageSize, null)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, currentRow?.id])
-
   const loadKeyStatus = async (
     page: number = currentPage,
     size: number = pageSize,
@@ -181,6 +171,22 @@ export function MultiKeyManageDialog({
       setIsLoading(false)
     }
   }
+
+  // Reset and load data when dialog opens
+  useEffect(() => {
+    if (open && currentRow) {
+      // Dialog open resets pagination; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCurrentPage(1)
+      // Dialog open resets filter; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setStatusFilter(null)
+      // Fetch key status when dialog opens; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void loadKeyStatus(1, pageSize, null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, currentRow?.id])
 
   const handleStatusFilterChange = (value: string) => {
     const newFilter = value === 'all' ? null : Number.parseInt(value)

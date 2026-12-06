@@ -208,6 +208,8 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
 
   // Only replace the draft when the external value changes, not on language changes.
   useEffect(() => {
+    // Sync external value to editable draft; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     syncExternalValue()
   }, [props.value])
 

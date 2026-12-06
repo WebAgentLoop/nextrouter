@@ -123,6 +123,7 @@ export function PaymentMethodDialog({
     },
   })
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const iconValue = form.watch('icon')
 
   useEffect(() => {

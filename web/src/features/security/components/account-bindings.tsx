@@ -114,6 +114,7 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
   }, [customProviders])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect fetches custom bindings on mount; no react-query in this file
     fetchCustomBindings()
   }, [fetchCustomBindings])
 
@@ -222,6 +223,7 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
 
   const closeDialogs = dialogs.closeAll
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect resets dialog state on security session change; no react-query in this file
     setPreparedBinding(null)
     setUnbindTarget(null)
     closeDialogs()

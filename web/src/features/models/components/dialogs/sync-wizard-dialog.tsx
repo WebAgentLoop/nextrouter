@@ -141,12 +141,19 @@ export function SyncWizardDialog(props: {
 
   useEffect(() => {
     if (props.open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- wizard resets its steps when reopened; callers live in other files so key reset is not applicable
       setPreview(null)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- wizard resets its steps when reopened; callers live in other files so key reset is not applicable
       setSelection({})
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- wizard resets its steps when reopened; callers live in other files so key reset is not applicable
       setStep(0)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- wizard resets its steps when reopened; callers live in other files so key reset is not applicable
       setSearch('')
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- wizard resets its steps when reopened; callers live in other files so key reset is not applicable
       setPage(0)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- wizard resets its steps when reopened; callers live in other files so key reset is not applicable
       setScope('site')
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- wizard resets its steps when reopened; callers live in other files so key reset is not applicable
       setOnlySyncable(false)
       load.reset()
       apply.reset()

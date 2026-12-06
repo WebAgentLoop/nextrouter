@@ -170,6 +170,7 @@ function renderDetails(isAdmin: boolean) {
 }
 
 function ModelCell(props: { other?: LogOtherData }) {
+  // eslint-disable-next-line react-hooks/incompatible-library -- useReactTable returns non-memoizable helpers; test-only usage with static data
   const table = useReactTable({
     data: [makeLog(props.other)],
     columns: useCommonLogsColumns(false, false),

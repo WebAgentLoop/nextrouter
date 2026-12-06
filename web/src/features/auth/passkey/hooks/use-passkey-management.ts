@@ -68,6 +68,7 @@ export function usePasskeyManagement() {
 
   useEffect(() => {
     mounted.current = true
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect fetches passkey status on mount; no react-query in this file
     void fetchStatus()
     void isPasskeySupported().then((value) => {
       if (mounted.current) setSupported(value)

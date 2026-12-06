@@ -140,7 +140,9 @@ export function useChannelPriorityDrag(options: DragOptions) {
   const landing = useRef<AnimationPlaybackControls | null>(null)
   const animations = useRef(new Map<HTMLElement, AnimationPlaybackControls>())
   const latest = useRef(options)
-  latest.current = options
+  useEffect(() => {
+    latest.current = options
+  })
   const reduced = useReducedMotion()
   const transition = useMemo(
     () =>
@@ -334,7 +336,7 @@ export function useChannelPriorityDrag(options: DragOptions) {
   )
 
   const tick = useCallback(
-    (time: number) => {
+    function tick(time: number) {
       frame.current = undefined
       const current = point.current
       if (!current || !root.current) return
@@ -477,10 +479,11 @@ export function useChannelPriorityDrag(options: DragOptions) {
         document.body.append(overlay)
         current.feedback = feedback
         current.insertion = insertion
-        setFeedbackContainer(feedback)
         current.overlay = overlay
         current.clone = ghost
         for (const slot of current.slots) {
+          // Imperative drag visuals mutate DOM styles directly; keep as-is.
+          // eslint-disable-next-line react-hooks/immutability
           slot.element.style.willChange = 'transform'
           if (slot.element.tagName !== 'TR') {
             slot.element.style.minHeight = `${slot.rect.height}px`
@@ -488,7 +491,10 @@ export function useChannelPriorityDrag(options: DragOptions) {
         }
         current.source.style.opacity = '0.2'
         current.source.style.outline = '2px dashed var(--primary)'
-        root.current.dataset.priorityDragging = 'true'
+        if (root.current) {
+          root.current.dataset.priorityDragging = 'true'
+        }
+        setFeedbackContainer(feedback)
       }
       // No geometry reads, sorting or React table updates in the pointer frame.
       const scrollBefore = current.scroller.scrollTop

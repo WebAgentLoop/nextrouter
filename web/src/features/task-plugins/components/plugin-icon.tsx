@@ -60,6 +60,7 @@ function GatewayPluginIcon(props: PluginIconProps) {
   useEffect(() => {
     if (!query.data) return
     const src = URL.createObjectURL(query.data)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect creates object URL from query data; uses react-query data
     setImage({ blob: query.data, src })
     return () => URL.revokeObjectURL(src)
   }, [query.data])

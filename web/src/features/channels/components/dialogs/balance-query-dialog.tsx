@@ -88,7 +88,9 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
   useEffect(() => {
     if (!isCodex) return
     if (!props.open) return
-    handleQueryCodexUsage()
+    // Fetch Codex usage when dialog opens; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void handleQueryCodexUsage()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.open, isCodex])
 

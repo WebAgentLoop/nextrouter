@@ -47,6 +47,7 @@ const pointerCaptureDescriptor = Object.getOwnPropertyDescriptor(
 )
 
 function FilterFixture() {
+  // eslint-disable-next-line react-hooks/incompatible-library -- useReactTable returns non-memoizable helpers; test-only usage with static data
   const table = useReactTable({
     data: [],
     columns: [],

@@ -92,7 +92,7 @@ export function PasskeyCard({ loading: pageLoading }: PasskeyCardProps) {
     }
   }, [register, registering, removing, t, verification])
 
-  const handleRemove = useCallback(async () => {
+  const handleRemove = async () => {
     if (registering || removing || verification.isActive) return
     setConfirmOpen(false)
     const proof = await verification.requestVerification({
@@ -106,7 +106,7 @@ export function PasskeyCard({ loading: pageLoading }: PasskeyCardProps) {
       const failure = AuthOperationError.from(error)
       if (failure.code !== 'AUTH_CANCELLED') handleServerError(failure)
     }
-  }, [registering, remove, removing, t, verification])
+  }
 
   if (pageLoading || loading) {
     return (

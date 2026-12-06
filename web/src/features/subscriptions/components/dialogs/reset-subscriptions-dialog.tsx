@@ -37,6 +37,7 @@ export function ResetSubscriptionsDialog() {
   const planLabel = plan?.title || (plan?.id ? `#${plan.id}` : '-')
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- dialog open reset; caller does not use key
     if (isOpen) setAdvanceResetTime(true)
   }, [isOpen])
 

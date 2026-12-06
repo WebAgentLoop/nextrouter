@@ -351,6 +351,14 @@ export function AdvancedCustomEditorDialog({
     [templateKey]
   )
 
+  const createRouteKey = () => {
+    routeKeyCounterRef.current += 1
+    return `advanced-custom-route-${routeKeyCounterRef.current}`
+  }
+
+  const createRouteKeys = (count: number) =>
+    Array.from({ length: count }, () => createRouteKey())
+
   // Synchronize the draft only when the dialog opens or the source value changes.
   // Route keys are disposable UI identity and do not belong in the saved config.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -359,27 +367,33 @@ export function AdvancedCustomEditorDialog({
     const parsed =
       parseAdvancedCustomConfig(value) || createAdvancedCustomConfig()
     const normalized = normalizeAdvancedCustomConfig(parsed)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setConfig(normalized)
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRouteKeys(createRouteKeys(normalized.advanced_routes?.length || 0))
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setJsonText(stringifyAdvancedCustomConfig(normalized))
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setJsonError('')
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setActiveTab('forwarding')
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setTemplateConfirmOpen(false)
     const firstForwardingPath = (normalized.advanced_routes || [])
       .map((route) => getRouteIncomingPath(route))
       .find((path) => !isAdvancedCustomManagementPath(path))
+    // Dialog open resets draft from source value; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setExpandedRouteGroups(
       firstForwardingPath ? new Set([firstForwardingPath]) : new Set()
     )
   }, [open, value])
-
-  const createRouteKey = () => {
-    routeKeyCounterRef.current += 1
-    return `advanced-custom-route-${routeKeyCounterRef.current}`
-  }
-
-  const createRouteKeys = (count: number) =>
-    Array.from({ length: count }, () => createRouteKey())
 
   const updateRoute = (index: number, patch: Partial<AdvancedCustomRoute>) => {
     setConfig((current) => {

@@ -83,6 +83,7 @@ export function AmountDiscountDialog({
     },
   })
 
+  // eslint-disable-next-line react-hooks/incompatible-library
   const discountRate = form.watch('discountRate')
 
   const discountPercentage = useMemo(() => {
@@ -156,7 +157,7 @@ export function AmountDiscountDialog({
                     placeholder={t('e.g., 100')}
                     {...field}
                     onChange={(e) =>
-                      field.onChange(parseInt(e.target.value) || 0)
+                      field.onChange(Number.parseInt(e.target.value) || 0)
                     }
                     disabled={isEditMode}
                   />
@@ -188,7 +189,7 @@ export function AmountDiscountDialog({
                     placeholder={t('e.g., 0.95')}
                     {...field}
                     onChange={(e) =>
-                      field.onChange(parseFloat(e.target.value) || 0)
+                      field.onChange(Number.parseFloat(e.target.value) || 0)
                     }
                   />
                 </FormControl>

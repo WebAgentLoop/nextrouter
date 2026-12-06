@@ -79,6 +79,7 @@ function DetailPreview(props: {
   isAdmin: boolean
   type?: number
 }) {
+  // eslint-disable-next-line react-hooks/incompatible-library -- useReactTable returns non-memoizable helpers; test-only usage with static data
   const table = useReactTable({
     data: [makeLog(props.other, props.type)],
     columns: useCommonLogsColumns(props.isAdmin, false),

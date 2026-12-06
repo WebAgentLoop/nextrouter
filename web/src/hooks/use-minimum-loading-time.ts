@@ -33,12 +33,15 @@ export function useMinimumLoadingTime(
   useEffect(() => {
     if (loading) {
       loadingStartRef.current = Date.now()
+      // Minimum-display timing requires effect with timeout; sync show on load start.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setShowSkeleton(true)
     } else {
       const elapsed = Date.now() - loadingStartRef.current
       const remaining = Math.max(0, minimumTime - elapsed)
 
       if (remaining === 0) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setShowSkeleton(false)
       } else {
         const timer = setTimeout(() => setShowSkeleton(false), remaining)

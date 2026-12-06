@@ -149,11 +149,12 @@ export function AnnouncementsSection({
     useState<Announcement | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
 
+  const [initialPublishDate] = useState(() => new Date().toISOString())
   const form = useForm<AnnouncementFormValues>({
     resolver: zodResolver(announcementSchema),
     defaultValues: {
       content: '',
-      publishDate: new Date().toISOString(),
+      publishDate: initialPublishDate,
       type: 'default',
       extra: '',
     },
@@ -163,6 +164,8 @@ export function AnnouncementsSection({
     try {
       const parsed = JSON.parse(data || '[]')
       if (Array.isArray(parsed)) {
+        // Sync external data to editable list; keep effect sync.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setAnnouncements(
           parsed.map((item, idx) => ({
             ...item,
@@ -171,11 +174,15 @@ export function AnnouncementsSection({
         )
       }
     } catch {
+      // Sync external data to editable list; keep effect sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setAnnouncements([])
     }
   }, [data])
 
   useEffect(() => {
+    // Sync enabled prop to toggle state; keep effect sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsEnabled(enabled)
   }, [enabled])
 

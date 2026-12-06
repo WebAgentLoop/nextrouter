@@ -69,15 +69,18 @@ export function ConsumptionDistributionChart(
   const [chartType, setChartType] = useState<ConsumptionDistributionChartType>(
     props.defaultChartType ?? 'bar'
   )
+  const [prevDefaultChartType, setPrevDefaultChartType] = useState(
+    props.defaultChartType
+  )
+  if (props.defaultChartType !== prevDefaultChartType) {
+    setPrevDefaultChartType(props.defaultChartType)
+    if (props.defaultChartType) setChartType(props.defaultChartType)
+  }
   const [themeReady, setThemeReady] = useState(false)
   const themeManagerRef = useRef<
     (typeof import('@visactor/vchart'))['ThemeManager'] | null
   >(null)
   const timeGranularity = props.timeGranularity ?? DEFAULT_TIME_GRANULARITY
-
-  useEffect(() => {
-    if (props.defaultChartType) setChartType(props.defaultChartType)
-  }, [props.defaultChartType])
 
   useEffect(() => {
     const updateTheme = async () => {
