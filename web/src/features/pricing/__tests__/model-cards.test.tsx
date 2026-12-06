@@ -662,7 +662,7 @@ describe('model cards', () => {
     expect(screen.getByRole('heading', { name: 'model-1' })).toBeVisible()
   })
 
-  it('switches the card grid to three columns at the xl breakpoint instead of 2xl', () => {
+  it('switches the card grid to three columns via container queries instead of viewport breakpoints', () => {
     queryClient.setQueryData(['perf-metrics-summary', 24, ['example-model']], {
       success: true,
       data: { models: [] },
@@ -675,7 +675,9 @@ describe('model cards', () => {
     const grid = screen
       .getByRole('heading', { name: 'example-model' })
       .closest('.grid')
-    expect(grid).toHaveClass('xl:grid-cols-3')
+    expect(grid).toHaveClass('@[1080px]:grid-cols-3')
+    expect(grid).toHaveClass('@[700px]:grid-cols-2')
+    expect(grid).not.toHaveClass('xl:grid-cols-3')
     expect(grid).not.toHaveClass('2xl:grid-cols-3')
     expect(grid).not.toHaveClass('min-[1440px]:grid-cols-3')
   })

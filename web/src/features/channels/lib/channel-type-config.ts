@@ -263,11 +263,10 @@ export function requiresRegion(type: number): boolean {
  * Get default base URL for channel type
  */
 export function getDefaultBaseUrl(type: number): string {
-  return (
-    CHANNEL_TYPE_CONFIGS[type]?.hints?.baseUrl ||
-    CHANNEL_DEFAULT_BASE_URLS[type] ||
-    ''
-  )
+  // NOTE: hints.baseUrl is descriptive placeholder text (e.g. "Azure OpenAI
+  // Endpoint"), never a usable address, so it must not leak in here. Only the
+  // backend fallback map counts as a default URL.
+  return CHANNEL_DEFAULT_BASE_URLS[type] || ''
 }
 
 /**
