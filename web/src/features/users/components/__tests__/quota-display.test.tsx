@@ -65,7 +65,7 @@ await i18n.init({
   initAsync: false,
 })
 
-function QuotaTable(props: { remaining: number; used: number }) {
+function QuotaTable(props: { remaining: number | string; used: number | string }) {
   const columns = useUsersColumns().filter((column) =>
     ['quota', 'used_quota'].includes(
       column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '')
@@ -81,8 +81,8 @@ function QuotaTable(props: { remaining: number; used: number }) {
         display_name: '',
         role: 1,
         status: 1,
-        quota: props.remaining,
-        used_quota: props.used,
+        quota: props.remaining as unknown as number,
+        used_quota: props.used as unknown as number,
         request_count: 0,
         group: 'default',
       } as User,
@@ -174,6 +174,18 @@ it('shows balance above secondary usage text and opens quota details on click', 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   )
   expect(trigger).toHaveFocus()
+})
+
+it('renders backend decimal strings like "1.428" instead of a dash', () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QuotaTable remaining='1.428' used='0.0022' />
+    </I18nextProvider>
+  )
+  const cells = screen.getAllByRole('cell')
+  expect(within(cells[0]).getByText('1.428')).toBeInTheDocument()
+  expect(within(cells[0]).getByText('0.0022')).toBeInTheDocument()
+  expect(within(cells[0]).queryByText('-')).not.toBeInTheDocument()
 })
 
 it.each([0, 1])(

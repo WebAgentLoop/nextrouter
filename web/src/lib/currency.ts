@@ -149,6 +149,26 @@ function mergeOptions(
   }
 }
 
+/**
+ * Backend `decimal(24,8)` (shopspring) marshals with quotes, e.g. `"1.428"`,
+ * so money/quota fields may arrive as strings. Coerce to a finite number:
+ * strings are trimmed then `Number()`-converted; `null`/`undefined`/empty
+ * strings and non-finite results (`NaN`/`Inf`) are invalid (`null`).
+ */
+function coerceMoneyAmount(value: unknown): number | null {
+  if (value == null) return null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed === '') return null
+    const parsed = Number(trimmed)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  return null
+}
+
 function getFractionDigits(
   value: number,
   digitsLarge: number,
@@ -190,18 +210,21 @@ export function getCurrencyDisplay() {
  * The value is rounded to 8 decimals then trailing zeros are stripped
  * (`10` → `$10`, `10.10000000` → `$10.1`).
  *
- * @param amount - Base-currency amount (e.g. user `money`, `used_money`)
+ * @param amount - Base-currency amount (e.g. user `money`, `used_money`);
+ *   backend `decimal` may serialize as a quoted string like `"1.428"`
  * @param symbol - Display symbol; defaults to configured `baseCurrencySymbol`
  * @param options - Optional formatting (only `showSymbol`/`locale` apply)
  * @returns Symbol-prefixed trimmed amount, `-` for null/NaN
  */
 export function formatMoneyDirect(
-  amount: number | null | undefined,
+  amount: number | string | null | undefined,
   symbol?: string | null,
   options?: CurrencyFormatOptions
 ): string {
-  if (amount == null || Number.isNaN(amount)) return '-'
-  if (!Number.isFinite(amount)) return '-'
+  // Backend decimal compat: quoted `"1.428"` coerced above.
+  const coerced = coerceMoneyAmount(amount)
+  if (coerced == null) return '-'
+  const value = coerced
 
   const config = getConfig()
   const displaySymbol =
@@ -210,11 +233,11 @@ export function formatMoneyDirect(
       : (config.baseCurrencySymbol?.trim() || '$')
   const merged = mergeOptions(options)
   if (merged.showSymbol === false) {
-    return formatMoneyNumber(Math.abs(amount), merged.locale, amount < 0)
+    return formatMoneyNumber(Math.abs(value), merged.locale, value < 0)
   }
 
-  const sign = amount < 0 ? '-' : ''
-  return `${sign}${displaySymbol}${formatMoneyNumber(Math.abs(amount), merged.locale, false)}`
+  const sign = value < 0 ? '-' : ''
+  return `${sign}${displaySymbol}${formatMoneyNumber(Math.abs(value), merged.locale, false)}`
 }
 
 function formatMoneyNumber(
@@ -243,16 +266,19 @@ function formatMoneyNumber(
  * Format a USD amount as base-currency money (`amount * BillingRate`).
  *
  * For already-computed base money prefer `formatMoneyDirect`.
+ * Backend decimal compat: `amountUSD` may be a quoted `"1.428"` string.
  *
  * @param amountUSD - Amount in USD units (e.g. model base price in USD)
  * @param options - Optional formatting configuration
  * @returns Symbol-prefixed base money string
  */
 export function formatCurrencyFromUSD(
-  amountUSD: number | null | undefined,
+  amountUSD: number | string | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
-  if (amountUSD == null || Number.isNaN(amountUSD)) return '-'
+  // Backend decimal compat: quoted `"1.428"` coerced above.
+  const coerced = coerceMoneyAmount(amountUSD)
+  if (coerced == null) return '-'
 
   const config = getConfig()
   const rate =
@@ -261,23 +287,26 @@ export function formatCurrencyFromUSD(
     config.billingRate > 0
       ? config.billingRate
       : 1
-  return formatMoneyDirect(amountUSD * rate, config.baseCurrencySymbol, options)
+  return formatMoneyDirect(coerced * rate, config.baseCurrencySymbol, options)
 }
 
 /**
  * Format USD amounts for billing/payment contexts.
  *
  * Phase 4b alias of `formatCurrencyFromUSD`: base money direct display.
+ * Backend decimal compat: `amountUSD` may be a quoted `"1.428"` string.
  *
  * @param amountUSD - Amount in USD units
  * @param options - Optional formatting configuration
  * @returns Base money string
  */
 export function formatBillingCurrencyFromUSD(
-  amountUSD: number | null | undefined,
+  amountUSD: number | string | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
-  if (amountUSD == null || Number.isNaN(amountUSD)) return '-'
+  // Backend decimal compat: quoted `"1.428"` coerced above.
+  const coerced = coerceMoneyAmount(amountUSD)
+  if (coerced == null) return '-'
   const config = getConfig()
   const rate =
     typeof config.billingRate === 'number' &&
@@ -285,7 +314,7 @@ export function formatBillingCurrencyFromUSD(
     config.billingRate > 0
       ? config.billingRate
       : 1
-  return formatMoneyDirect(amountUSD * rate, config.baseCurrencySymbol, options)
+  return formatMoneyDirect(coerced * rate, config.baseCurrencySymbol, options)
 }
 
 /**
@@ -293,6 +322,7 @@ export function formatBillingCurrencyFromUSD(
  *
  * Phase 4b: quotas are base money (`decimal(24,8)`). Prefers the new `money`
  * field; otherwise treats `quota` as money directly with no bridge.
+ * Backend decimal compat: `quota`/`money` may be quoted `"1.428"` strings.
  *
  * @param quota - Base money value (legacy name kept for call-site stability)
  * @param options - Optional formatting configuration
@@ -300,20 +330,19 @@ export function formatBillingCurrencyFromUSD(
  * @returns Base money string
  */
 export function formatQuotaWithCurrency(
-  quota: number | null | undefined,
+  quota: number | string | null | undefined,
   options?: CurrencyFormatOptions,
-  money?: number | null | undefined
+  money?: number | string | null | undefined
 ): string {
-  if (
-    typeof money === 'number' &&
-    Number.isFinite(money)
-  ) {
-    return formatMoneyDirect(money, undefined, options)
+  // Backend decimal compat: quoted `"1.428"` coerced; valid `money` wins.
+  const coercedMoney = coerceMoneyAmount(money)
+  if (coercedMoney != null) {
+    return formatMoneyDirect(coercedMoney, undefined, options)
   }
-  if (quota == null || Number.isNaN(quota)) return '-'
-  if (!Number.isFinite(quota)) return '-'
+  const coercedQuota = coerceMoneyAmount(quota)
+  if (coercedQuota == null) return '-'
 
-  return formatMoneyDirect(quota, undefined, options)
+  return formatMoneyDirect(coercedQuota, undefined, options)
 }
 
 /**
@@ -340,16 +369,19 @@ export function isCurrencyDisplayEnabled(): boolean {
  * Format an amount that is ALREADY in base money.
  *
  * Phase 4b alias of `formatMoneyDirect`; no exchange-rate conversion.
+ * Backend decimal compat: `amount` may be a quoted `"1.428"` string.
  *
  * @param amount - Amount already in base money
  * @param options - Optional formatting configuration
  */
 export function formatLocalCurrencyAmount(
-  amount: number | null | undefined,
+  amount: number | string | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
-  if (amount == null || Number.isNaN(amount)) return '-'
-  return formatMoneyDirect(amount, undefined, options)
+  // Backend decimal compat: quoted `"1.428"` coerced above.
+  const coerced = coerceMoneyAmount(amount)
+  if (coerced == null) return '-'
+  return formatMoneyDirect(coerced, undefined, options)
 }
 
 /**
@@ -358,24 +390,27 @@ export function formatLocalCurrencyAmount(
  * Use this for gateway charge amounts whose currency is known and may differ
  * from the ledger base symbol. When `currencyCode` is omitted, falls back to
  * base-money display.
+ * Backend decimal compat: `amount` may be a quoted `"1.428"` string.
  *
  * @param amount - Charge amount already in the target currency
  * @param currencyCode - ISO 4217 code (e.g. "USD"); omit to use base display
  * @param options - Optional formatting configuration
  */
 export function formatPaymentAmount(
-  amount: number | null | undefined,
+  amount: number | string | null | undefined,
   currencyCode?: string,
   options?: CurrencyFormatOptions
 ): string {
-  if (amount == null || Number.isNaN(amount)) return '-'
+  // Backend decimal compat: quoted `"1.428"` coerced above.
+  const coerced = coerceMoneyAmount(amount)
+  if (coerced == null) return '-'
 
   if (!currencyCode) {
-    return formatLocalCurrencyAmount(amount, options)
+    return formatLocalCurrencyAmount(coerced, options)
   }
 
   const merged = mergeOptions(options)
-  const digits = Math.abs(amount) >= 1 ? merged.digitsLarge : merged.digitsSmall
+  const digits = Math.abs(coerced) >= 1 ? merged.digitsLarge : merged.digitsSmall
 
   try {
     return new Intl.NumberFormat(merged.locale, {
@@ -385,13 +420,13 @@ export function formatPaymentAmount(
       minimumFractionDigits: 0,
       maximumFractionDigits: merged.compact ? 1 : digits,
       notation: merged.compact ? 'compact' : 'standard',
-    }).format(amount)
+    }).format(coerced)
   } catch {
     // Invalid or unsupported currency code — fall back to a plain number
     // so the page never crashes.
     return new Intl.NumberFormat(merged.locale, {
       minimumFractionDigits: 0,
       maximumFractionDigits: digits,
-    }).format(amount)
+    }).format(coerced)
   }
 }

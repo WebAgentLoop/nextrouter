@@ -23,17 +23,39 @@ import {
   formatMoneyDirect,
 } from './currency'
 
+/**
+ * Backend `decimal(24,8)` (shopspring) marshals with quotes, e.g. `"1.428"`,
+ * so quota/money fields may arrive as strings. Coerce to a finite number:
+ * strings are trimmed then `Number()`-converted; `null`/`undefined`/empty
+ * strings and non-finite results (`NaN`/`Inf`) are invalid (`null`).
+ */
+function coerceQuotaAmount(value: unknown): number | null {
+  if (value == null) return null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed === '') return null
+    const parsed = Number(trimmed)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  return null
+}
+
 // ============================================================================
 // Number Formatting
 // ============================================================================
 
 export function formatNumber(
-  value: number | null | undefined,
+  value: number | string | null | undefined,
   locales?: Intl.LocalesArgument
 ): string {
-  if (value == null || Number.isNaN(value as number)) return '-'
+  // Backend decimal compat: quoted `"1.428"` coerced above.
+  const coerced = coerceQuotaAmount(value)
+  if (coerced == null) return '-'
   return Intl.NumberFormat(locales, { maximumFractionDigits: 2 }).format(
-    value as number
+    coerced
   )
 }
 
@@ -54,14 +76,16 @@ export function formatBytes(
 }
 
 export function formatCompactNumber(
-  value: number | null | undefined,
+  value: number | string | null | undefined,
   locales?: Intl.LocalesArgument
 ): string {
-  if (value == null || Number.isNaN(value as number)) return '-'
+  // Backend decimal compat: quoted `"1.428"` coerced above.
+  const coerced = coerceQuotaAmount(value)
+  if (coerced == null) return '-'
   return Intl.NumberFormat(locales, {
     notation: 'compact',
     maximumFractionDigits: 1,
-  }).format(value as number)
+  }).format(coerced)
 }
 
 export function formatPercent(value: number | null | undefined): string {
@@ -78,8 +102,10 @@ export function formatPercent(value: number | null | undefined): string {
  * double-converts. Use `formatMoneyDirect` for base money, or
  * `formatCurrencyFromUSD` for true USD amounts.
  */
-export function formatCurrencyUSD(value: number | null | undefined): string {
-  return formatCurrencyFromUSD(value == null ? null : (value as number))
+export function formatCurrencyUSD(
+  value: number | string | null | undefined
+): string {
+  return formatCurrencyFromUSD(value == null ? null : value)
 }
 
 // ============================================================================
@@ -89,45 +115,60 @@ export function formatCurrencyUSD(value: number | null | undefined): string {
 /**
  * Format a balance/money pair into base-currency display.
  * Quotas are base money (`decimal(24,8)`); prefers `money`, else `quota`.
+ * Backend decimal compat: both may be quoted `"1.428"` strings.
  */
-export function formatQuota(quota: number, money?: number | null): string {
-  if (typeof money === 'number' && Number.isFinite(money)) {
-    return formatMoneyDirect(money)
+export function formatQuota(
+  quota: number | string | null | undefined,
+  money?: number | string | null | undefined
+): string {
+  // Backend decimal compat: quoted `"1.428"` coerced; valid `money` wins.
+  const coercedMoney = coerceQuotaAmount(money)
+  if (coercedMoney != null) {
+    return formatMoneyDirect(coercedMoney)
   }
-  if (!Number.isFinite(quota)) return '-'
-  return formatMoneyDirect(quota)
+  const coercedQuota = coerceQuotaAmount(quota)
+  if (coercedQuota == null) return '-'
+  return formatMoneyDirect(coercedQuota)
 }
 
 /**
  * Parse a base-money input back to ledger money (identity, no bridge).
  * Ledger settles in base money; inputs are already money.
+ * Backend decimal compat: quoted `"1.428"` strings are coerced.
  */
-export function parseQuotaFromDollars(amount: number): number {
-  if (!Number.isFinite(amount)) return 0
-  return amount
+export function parseQuotaFromDollars(
+  amount: number | string | null | undefined
+): number {
+  const coerced = coerceQuotaAmount(amount)
+  if (coerced == null) return 0
+  return coerced
 }
 
 /**
  * Convert ledger money to the display amount (identity).
  * Reverse of parseQuotaFromDollars. `units` are base money.
+ * Backend decimal compat: `units`/`money` may be quoted `"1.428"` strings.
  */
 export function quotaUnitsToDollars(
-  units: number,
-  money?: number | null
+  units: number | string | null | undefined,
+  money?: number | string | null | undefined
 ): number {
-  if (typeof money === 'number' && Number.isFinite(money)) return money
-  if (!Number.isFinite(units)) return 0
-  return units
+  const coercedMoney = coerceQuotaAmount(money)
+  if (coercedMoney != null) return coercedMoney
+  const coercedUnits = coerceQuotaAmount(units)
+  if (coercedUnits == null) return 0
+  return coercedUnits
 }
 
 /**
  * Convert a ledger money amount to a plain number suitable for an editable input.
  * Ledger precision is decimal(24,8): preserve up to 8dp with trailing-zero trim
  * so edit fields never truncate sub-cent balances.
+ * Backend decimal compat: `units`/`money` may be quoted `"1.428"` strings.
  */
 export function quotaUnitsToEditableAmount(
-  units: number,
-  money?: number | null
+  units: number | string | null | undefined,
+  money?: number | string | null | undefined
 ): number {
   const amount = quotaUnitsToDollars(units, money)
   return Number(amount.toFixed(8))
@@ -226,13 +267,20 @@ export function formatTimeStr(date: Date): string {
 /**
  * Format quota/money for usage logs with ledger precision.
  * Prefers `money` when the log carries it; otherwise `quota` is money.
+ * Backend decimal compat: both may be quoted `"1.428"` strings.
  */
-export function formatLogQuota(quota: number, money?: number | null): string {
-  if (typeof money === 'number' && Number.isFinite(money)) {
-    return formatMoneyDirect(money)
+export function formatLogQuota(
+  quota: number | string | null | undefined,
+  money?: number | string | null | undefined
+): string {
+  // Backend decimal compat: quoted `"1.428"` coerced; valid `money` wins.
+  const coercedMoney = coerceQuotaAmount(money)
+  if (coercedMoney != null) {
+    return formatMoneyDirect(coercedMoney)
   }
-  if (!Number.isFinite(quota)) return '-'
-  return formatMoneyDirect(quota)
+  const coercedQuota = coerceQuotaAmount(quota)
+  if (coercedQuota == null) return '-'
+  return formatMoneyDirect(coercedQuota)
 }
 
 /**
