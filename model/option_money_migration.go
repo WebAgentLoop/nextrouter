@@ -59,7 +59,7 @@ func readBillingRateFromOptions() float64 {
 		return operation_setting.GetBillingRate()
 	}
 	var values []Option
-	if err := DB.Where("`key` IN ? OR `key` IN ?", []string{"general_setting.billing_rate"}, []string{"BillingRate"}).Find(&values).Error; err != nil {
+	if err := DB.Table("options").Where("key IN ? OR key IN ?", []string{"general_setting.billing_rate"}, []string{"BillingRate"}).Find(&values).Error; err != nil {
 		// 方言差异（PG 引号等）时回退逐个查询
 		var dotted, flat string
 		if err1 := DB.Table("options").Where("key = ?", "general_setting.billing_rate").Select("value").Scan(&dotted).Error; err1 == nil && strings.TrimSpace(dotted) != "" {
@@ -135,7 +135,7 @@ func migrateQuotaOptionsToBaseMoney() error {
 			continue
 		}
 		var opt Option
-		if err := DB.Where("`key` = ?", spec.Key).First(&opt).Error; err != nil {
+		if err := DB.Table("options").Where("key = ?", spec.Key).First(&opt).Error; err != nil {
 			// 无行：新装，记录后跳过。方言回退。
 			var cnt int64
 			if err2 := DB.Table("options").Where("key = ?", spec.Key).Count(&cnt).Error; err2 != nil || cnt == 0 {
