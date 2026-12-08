@@ -45,21 +45,24 @@ func GetSubscription(c *gin.Context) {
 	}
 	// Single-track ledger: base money only (8dp).
 	totalMoney := remainMoney.Add(usedMoney)
-	amount := totalMoney.InexactFloat64()
 	if token != nil && token.UnlimitedQuota {
-		amount = 100000000
 		totalMoney = decimal.NewFromInt(100000000)
 	}
+	baseAmount := totalMoney.InexactFloat64()
+	// OpenAI compat: field names keep the legacy "USD" suffix, but values are
+	// converted from base money via BillingRate (USD = base / rate).
+	usdMoney, _ := common.MoneyFromDecimalChecked(totalMoney.Div(decimal.NewFromFloat(operation_setting.GetBillingRate())))
+	usdAmount := usdMoney.InexactFloat64()
 	subscription := OpenAISubscriptionResponse{
 		Object:               "billing_subscription",
 		HasPaymentMethod:     true,
-		SoftLimitUSD:         amount,
-		HardLimitUSD:         amount,
-		SystemHardLimitUSD:   amount,
+		SoftLimitUSD:         usdAmount,
+		HardLimitUSD:         usdAmount,
+		SystemHardLimitUSD:   usdAmount,
 		AccessUntil:          expiredTime,
-		SoftLimitMoney:       totalMoney.InexactFloat64(),
-		HardLimitMoney:       totalMoney.InexactFloat64(),
-		SystemHardLimitMoney: totalMoney.InexactFloat64(),
+		SoftLimitMoney:       baseAmount,
+		HardLimitMoney:       baseAmount,
+		SystemHardLimitMoney: baseAmount,
 		BaseCurrencySymbol:   operation_setting.GetBaseCurrencySymbol(),
 		BillingRate:          operation_setting.GetBillingRate(),
 	}

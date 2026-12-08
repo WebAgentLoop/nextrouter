@@ -646,12 +646,18 @@ func ensureSubscriptionPlanTableSQLite() error {
 	}
 	tableName := "subscription_plans"
 	if !DB.Migrator().HasTable(tableName) {
+		// Fresh SQLite schema: currency defaults to empty (code fills the base
+		// symbol via SubscriptionPlan.BeforeCreate/NormalizeDefaults).
+		// Existing tables keep the legacy 'USD' column default and are
+		// intentionally not altered (SQLite has no ALTER COLUMN; MySQL would
+		// need MODIFY and PostgreSQL ALTER, both skipped because code always
+		// writes an explicit value on create).
 		createSQL := `CREATE TABLE ` + "`" + tableName + "`" + ` (
 ` + "`id`" + ` integer,
 ` + "`title`" + ` varchar(128) NOT NULL,
 ` + "`subtitle`" + ` varchar(255) DEFAULT '',
 ` + "`price_amount`" + ` decimal(24,8) NOT NULL DEFAULT 0,
-` + "`currency`" + ` varchar(8) NOT NULL DEFAULT 'USD',
+` + "`currency`" + ` varchar(8) NOT NULL DEFAULT '',
 ` + "`duration_unit`" + ` varchar(16) NOT NULL DEFAULT 'month',
 ` + "`duration_value`" + ` integer NOT NULL DEFAULT 1,
 ` + "`custom_seconds`" + ` bigint NOT NULL DEFAULT 0,
@@ -688,7 +694,9 @@ PRIMARY KEY (` + "`id`" + `)
 		{Name: "title", DDL: "`title` varchar(128) NOT NULL"},
 		{Name: "subtitle", DDL: "`subtitle` varchar(255) DEFAULT ''"},
 		{Name: "price_amount", DDL: "`price_amount` decimal(24,8) NOT NULL DEFAULT 0"},
-		{Name: "currency", DDL: "`currency` varchar(8) NOT NULL DEFAULT 'USD'"},
+		// New SQLite columns default to empty (code fills the base symbol);
+		// pre-existing 'USD'-default columns are left untouched.
+		{Name: "currency", DDL: "`currency` varchar(8) NOT NULL DEFAULT ''"},
 		{Name: "duration_unit", DDL: "`duration_unit` varchar(16) NOT NULL DEFAULT 'month'"},
 		{Name: "duration_value", DDL: "`duration_value` integer NOT NULL DEFAULT 1"},
 		{Name: "custom_seconds", DDL: "`custom_seconds` bigint NOT NULL DEFAULT 0"},

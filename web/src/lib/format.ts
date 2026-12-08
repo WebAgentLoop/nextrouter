@@ -72,6 +72,12 @@ export function formatPercent(value: number | null | undefined): string {
   }).format((value as number) / 100)
 }
 
+/**
+ * @deprecated Legacy USD-only alias with no callers — do not use for base money.
+ * It multiplies by BillingRate, so passing an already-converted base amount
+ * double-converts. Use `formatMoneyDirect` for base money, or
+ * `formatCurrencyFromUSD` for true USD amounts.
+ */
 export function formatCurrencyUSD(value: number | null | undefined): string {
   return formatCurrencyFromUSD(value == null ? null : (value as number))
 }

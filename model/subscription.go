@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/samber/hot"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -164,11 +165,13 @@ type SubscriptionPlan struct {
 	// PriceAmount is base money (decimal(24,8), 8dp), capped at 9999. NOT fiat
 	// and NOT BillingRate: it is already the ledger amount to charge/deduct.
 	PriceAmount decimal.Decimal `json:"price_amount" gorm:"type:decimal(24,8);not null;default:0"`
-	// Currency is a legacy display label, historically always "USD". Amounts
+	// Currency is a display label only. Amounts
 	// are base money regardless of this field; new code MUST use
 	// operation_setting.GetBaseCurrencySymbol() for display and MUST NOT branch
-	// settlement on Currency. The column default stays 'USD' for DB compatibility.
-	Currency string `json:"currency" gorm:"type:varchar(8);not null;default:'USD'"`
+	// settlement on Currency. The column default is frozen to empty for new
+	// schemas (legacy DBs may still carry 'USD' and are intentionally not
+	// migrated); code always writes the base symbol explicitly on create.
+	Currency string `json:"currency" gorm:"type:varchar(8);not null;default:''"`
 
 	DurationUnit  string `json:"duration_unit" gorm:"type:varchar(16);not null;default:'month'"`
 	DurationValue int    `json:"duration_value" gorm:"type:int;not null;default:1"`
@@ -210,6 +213,9 @@ func (p *SubscriptionPlan) BeforeCreate(tx *gorm.DB) error {
 	now := common.GetTimestamp()
 	p.CreatedAt = now
 	p.UpdatedAt = now
+	if strings.TrimSpace(p.Currency) == "" {
+		p.Currency = operation_setting.GetBaseCurrencySymbol()
+	}
 	return nil
 }
 
@@ -219,6 +225,9 @@ func (p *SubscriptionPlan) BeforeUpdate(tx *gorm.DB) error {
 }
 
 func (p *SubscriptionPlan) NormalizeDefaults() {
+	if strings.TrimSpace(p.Currency) == "" {
+		p.Currency = operation_setting.GetBaseCurrencySymbol()
+	}
 	if p.AllowBalancePay == nil {
 		p.AllowBalancePay = common.GetPointer(true)
 	}
