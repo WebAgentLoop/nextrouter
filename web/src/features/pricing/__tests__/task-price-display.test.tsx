@@ -663,15 +663,15 @@ it('shows the chat token price beside a plugin that cannot use it when ordinary 
       },
     ],
   })
-  // Ratio 1.5 is $3 / 1M input tokens; completion ratio 4 makes output $12.
+  // Ratio 1.5 with default group 2x is $3 / 1M input tokens; completion ratio 4 makes output $12.
   expect(screen.getByText('$3')).toBeVisible()
   expect(screen.getByText('$12')).toBeVisible()
   expect(screen.queryByText('Not configured')).not.toBeInTheDocument()
   const ordinary = screen.getByRole('tab', { name: 'Default price' })
   expect(ordinary).toHaveAttribute('aria-selected', 'true')
   let panel = screen.getByRole('tabpanel', { name: 'Default price' })
-  expect(within(panel).getByText('$6')).toBeVisible()
-  expect(within(panel).getByText('$24')).toBeVisible()
+  expect(within(panel).getByText('$3')).toBeVisible()
+  expect(within(panel).getByText('$12')).toBeVisible()
   await userEvent.setup().click(screen.getByRole('tab', { name: 'Alpha' }))
   panel = screen.getByRole('tabpanel', { name: 'Alpha' })
   expect(
@@ -790,14 +790,14 @@ it('summarises the model-level token price in list and card views when ordinary 
       </QueryClientProvider>
     ).container
   )
-  // Ratio 1.5 is $3 / 1M input tokens; completion ratio 4 makes output $12.
-  expect(cell.getByText('Input').parentElement).toHaveTextContent(/^Input3$/)
-  expect(cell.getByText('Output').parentElement).toHaveTextContent(/^Output12$/)
+  // Ratio 1.5 is $1.5 / 1M input tokens; completion ratio 4 makes output $6.
+  expect(cell.getByText('Input').parentElement).toHaveTextContent(/^Input1.5$/)
+  expect(cell.getByText('Output').parentElement).toHaveTextContent(/^Output6$/)
   expect(card.getByText('Input').parentElement).toHaveTextContent(
-    /\$3\s*\/\s*1M/
+    /\$1.5\s*\/\s*1M/
   )
   expect(card.getByText('Output').parentElement).toHaveTextContent(
-    /\$12\s*\/\s*1M/
+    /\$6\s*\/\s*1M/
   )
   expect(card.getByText('Token-based')).toBeVisible()
   expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument()

@@ -198,7 +198,7 @@ func TestRequestAmountRejectsTopUpThatWouldOverflowWalletMoneyOnly(t *testing.T)
 	RequestAmount(ctx)
 
 	assert.Equal(t, http.StatusOK, recorder.Code)
-	assert.JSONEq(t, `{"message":"error","data":"Top-up quota limit exceeded","message_key":"Top-up quota limit exceeded"}`, recorder.Body.String())
+	assert.JSONEq(t, `{"message":"error","data":"Top-up amount limit exceeded","message_key":"Top-up amount limit exceeded"}`, recorder.Body.String())
 }
 
 func TestStripeCreditedMoneyIncludesGroupRatioMoneyOnly(t *testing.T) {

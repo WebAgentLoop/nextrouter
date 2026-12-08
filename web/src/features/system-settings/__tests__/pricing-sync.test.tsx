@@ -36,6 +36,7 @@ import {
   pricingValuesByModel,
 } from '@/features/model-pricing/pricing'
 import { api } from '@/lib/api'
+import { getCurrencyLabel } from '@/lib/currency'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -878,7 +879,15 @@ it('applies bulk changes only to existing selections, allows row overrides and s
     })
   )
   expect(
-    within(dialog).getByText('Current exchange rate: 1 USD = 7 CNY')
+    within(dialog).getByText((_, element) => {
+      // Frozen preview keeps rate 7 after the store switches to 8;
+      // exact match avoids ancestor textContent also containing the string.
+      return (
+        element?.tagName === 'P' &&
+        (element?.textContent ?? '') ===
+          `Current exchange rate: 1 USD = 7 ${getCurrencyLabel()}`
+      )
+    })
   ).toBeVisible()
   await user.click(
     within(dialog).getByRole('button', { name: 'Confirm Changes' })

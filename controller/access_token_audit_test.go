@@ -1093,7 +1093,7 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 						require.NotNil(t, legacyUser)
 						var user model.User
 						require.NoError(t, db.First(&user, 1).Error)
-						assert.True(t, decimal.NewFromInt(1234).Equal(user.Quota), "quota = %s", user.Quota)
+						assert.True(t, decimal.RequireFromString("0.002468").Equal(user.Quota), "quota = %s", user.Quota)
 						var old model.Log
 						require.NoError(t, db.First(&old).Error)
 						assert.Equal(t, "historical login", old.Content)

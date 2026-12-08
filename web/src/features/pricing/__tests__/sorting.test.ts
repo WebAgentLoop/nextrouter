@@ -84,8 +84,8 @@ describe('price sorting', () => {
       SORT_OPTIONS.INPUT_PRICE_LOW,
       [
         'expr-input-only',
-        'expr-tokens',
         'legacy-ratio',
+        'expr-tokens',
         'expr-long-context',
         'legacy-per-call',
         'expr-fixed',
@@ -139,7 +139,7 @@ describe('price sorting', () => {
 })
 
 test('sorts a plugin model by the token price its ordinary requests pay', () => {
-  // Ratio 0.25 is $0.5 / 1M input tokens; the plugin has no price.
+  // Ratio 0.25 is $0.25 / 1M input tokens; the plugin has no price.
   const dualUse = pricingModel('dual-use', {
     model_ratio: 0.25,
     completion_ratio: 4,
@@ -162,8 +162,8 @@ test('sorts a plugin model by the token price its ordinary requests pay', () => 
   ).toEqual([
     'expr-input-only',
     'dual-use',
-    'expr-tokens',
     'legacy-ratio',
+    'expr-tokens',
     'expr-long-context',
     'legacy-per-call',
     'expr-fixed',

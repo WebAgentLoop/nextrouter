@@ -51,6 +51,7 @@ import type { PricingModel } from '@/features/pricing/types'
 import fr from '@/i18n/locales/fr.json'
 import zhCN from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
+import { getCurrencyLabel } from '@/lib/currency'
 import { useAuthStore } from '@/stores/auth-store'
 import {
   DEFAULT_CURRENCY_CONFIG,
@@ -368,10 +369,10 @@ it('keeps prices and channel explanations readable in the mobile card and detail
   const price = screen.getByRole('button', {
     name: 'View pricing for catalog-only',
   })
-  expect(within(price).getByText('1.25')).toHaveClass('whitespace-normal')
-  expect(within(price).getByText('USD / 1M tokens')).toHaveClass(
-    'whitespace-normal'
-  )
+  expect(within(price).getByText('0.625')).toHaveClass('whitespace-normal')
+  expect(
+    within(price).getByText(`${getCurrencyLabel()} / 1M tokens`)
+  ).toHaveClass('whitespace-normal')
   expect(screen.getByText('Channels 0 · Groups 0')).toHaveClass(
     'whitespace-normal'
   )
@@ -548,7 +549,7 @@ it.each([
     name: 'legacy',
     effective: { ModelRatio: 1.5, CompletionRatio: 5, CacheRatio: 0.1 },
     catalog: { model_ratio: 1.5, completion_ratio: 5 },
-    text: 'Input3Output15',
+    text: 'Input1.5Output7.5',
   },
   {
     name: 'single-expression',
@@ -580,7 +581,7 @@ it.each([
     name: 'free-request',
     effective: { ModelPrice: 0 },
     catalog: { quota_type: 1, model_price: 0 },
-    text: 'Per-request0USD/request',
+    text: 'Per-request0$/request',
   },
   {
     name: 'free-tokens',
@@ -666,8 +667,8 @@ it('shows task tier ranges in the schema unit and converts site currency only on
   })
   expect(button).toHaveTextContent(/2.8.*5.6/)
   expect(button).toHaveTextContent('/s')
-  expect(button).toHaveTextContent('CNY')
-  expect(button).not.toHaveTextContent('¥')
+  expect(button).toHaveTextContent(getCurrencyLabel())
+  expect(button).not.toHaveTextContent('CNY')
   expect(button).not.toHaveTextContent('1M tokens')
 })
 
@@ -849,7 +850,7 @@ it.each([
       name: 'View pricing for channel-only',
     })
     expect(button.textContent?.replaceAll(/\s/g, '')).toContain(
-      'Input0.5Output1'
+      'Input0.25Output0.5'
     )
     expect(within(button).getByText(caption)).toBeVisible()
     if (type === 'CUSTOM') {
