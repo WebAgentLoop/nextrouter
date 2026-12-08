@@ -67,7 +67,8 @@ async function renderLogs(props: {
       created_at: 1788840000,
       type: 2,
       content: '',
-      quota: 5000,
+      quota: 0.01,
+      money: 0.01,
       other: JSON.stringify({ billing_source: source }),
     })
   )

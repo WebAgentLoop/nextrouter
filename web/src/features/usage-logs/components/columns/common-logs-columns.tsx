@@ -161,7 +161,7 @@ function buildTypeDetailSegments(
       })
     }
     segments.push({
-      text: `${t('Fee')}: ${formatLogQuota(other?.fee_quota ?? log.quota)}`,
+      text: `${t('Fee')}: ${formatLogQuota(other?.fee_quota ?? log.quota, other?.fee_money ?? log.money ?? log.quota)}`,
       muted: true,
     })
     return segments
@@ -789,6 +789,7 @@ export function useCommonLogsColumns(
           return (
             <LogCostDisplay
               quota={quota}
+              money={log.money ?? quota}
               other={other}
               showBillingSource={showBillingSource}
             />

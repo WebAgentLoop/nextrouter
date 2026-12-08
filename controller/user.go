@@ -406,6 +406,12 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	// 单轨回填：money 即 quota 金额，前端双参优先 money。
+	user.Money = user.Quota
+	user.UsedMoney = user.UsedQuota
+	user.AffMoney = user.AffQuota
+	user.AffHistoryMoney = user.AffHistoryQuota
+	user.SubscriptionMoney = decimal.Zero
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -528,6 +534,10 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"aff_count":            user.AffCount,
 		"aff_quota":            user.AffQuota,
 		"aff_history_quota":    user.AffHistoryQuota,
+		"aff_money":            user.AffQuota.InexactFloat64(),
+		"aff_history_money":    user.AffHistoryQuota.InexactFloat64(),
+		// subscription_money 由订阅接口提供明细，此处回填 0 占位，保证前端双参不断裂。
+		"subscription_money":   0.0,
 		"inviter_id":           user.InviterId,
 		"linux_do_id":          user.LinuxDOId,
 		"setting":              user.Setting,
@@ -1360,9 +1370,14 @@ func UpdateUserSetting(c *gin.Context) {
 		return
 	}
 
-	// 验证预警阈值，0 表示使用系统默认阈值
+	// base money threshold at ledger precision (8dp); 0 uses the site default.
 	if req.QuotaWarningThreshold < 0 {
 		common.ApiErrorT(c, "Reminder threshold cannot be negative")
+		return
+	}
+	normalizedThreshold, clamp := common.MoneyFromFloatChecked(req.QuotaWarningThreshold)
+	if clamp != nil || common.ValidateMoney(normalizedThreshold) != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Reminder threshold out of range"))
 		return
 	}
 
@@ -1438,7 +1453,7 @@ func UpdateUserSetting(c *gin.Context) {
 	// 请求未携带的开关也保持原值
 	settings := user.GetSetting()
 	settings.NotifyType = req.QuotaWarningType
-	settings.QuotaWarningThreshold = req.QuotaWarningThreshold
+	settings.QuotaWarningThreshold = normalizedThreshold.InexactFloat64()
 	settings.AcceptUnsetRatioModel = req.AcceptUnsetModelRatioModel
 	settings.RecordIpLog = req.RecordIpLog
 	if req.QuotaWarningEnabled != nil {

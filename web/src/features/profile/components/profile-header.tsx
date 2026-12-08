@@ -94,14 +94,14 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
     {
       label: t('Current Balance'),
       value: formatQuota(profile.quota, profile.money),
-      description: t('Remaining quota'),
+      description: t('Remaining balance'),
       icon: WalletCards,
       tone: 'success',
     },
     {
       label: t('Total Usage'),
       value: formatQuota(profile.used_quota, profile.used_money),
-      description: t('Total consumed quota'),
+      description: t('Total consumed balance'),
       icon: BarChart3,
       tone: 'info',
     },

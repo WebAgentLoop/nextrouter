@@ -412,7 +412,7 @@ describe('API keys mutate drawer user quota query switch', () => {
 
     fireEvent.click(findButton('Advanced Settings', true))
     const quotaQuerySwitch = await screen.findByRole('switch', {
-      name: 'Allow querying user quota',
+      name: 'Allow querying user balance',
     })
     expect(quotaQuerySwitch).toBeChecked()
     fireEvent.click(quotaQuerySwitch)

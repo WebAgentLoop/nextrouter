@@ -77,7 +77,7 @@ export function ApiKeyQuotaCell(props: ApiKeyQuotaCellProps) {
   }
   details.push({ label: t('Used amount'), value: formattedUsed })
   if (!props.apiKey.unlimited_quota) {
-    details.push({ label: t('Current total quota'), value: formattedTotal })
+    details.push({ label: t('Current total balance'), value: formattedTotal })
   }
   if (hasProgress) {
     details.push({
@@ -88,20 +88,20 @@ export function ApiKeyQuotaCell(props: ApiKeyQuotaCellProps) {
 
   return (
     <QuotaDetailsPopover
-      title={`${t('Quota')} (${quotaUnit})`}
+      title={t('Balance ({{currency}})', { currency: quotaUnit })}
       triggerLabel={
         props.variant === 'card'
-          ? `${t('Quota')} (${quotaUnit}); ${triggerLabel}`
+          ? `${t('Balance ({{currency}})', { currency: quotaUnit })}; ${triggerLabel}`
           : triggerLabel
       }
       details={details}
       description={
         props.apiKey.unlimited_quota
           ? t(
-              'This API key has no quota limit. Requests still require available wallet or subscription quota.'
+              'This API key has no balance limit. Requests still require available wallet or subscription balance.'
             )
           : t(
-              'Total = used + remaining. It is not an initial allocation or a periodic budget; changing the remaining quota changes the total and percentage.'
+              'Total = used + remaining. It is not an initial allocation or a periodic budget; changing the remaining balance changes the total and percentage.'
             )
       }
       className={

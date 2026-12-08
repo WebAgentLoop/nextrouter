@@ -347,6 +347,7 @@ export interface LogOtherData {
   violation_fee_code?: string
   violation_fee_marker?: string
   fee_quota?: number
+  fee_money?: number
   // Task-related fields (for refund logs, type=6)
   is_task?: boolean
   // The submitting request returned the task result itself (an immediate
@@ -361,10 +362,15 @@ export interface LogOtherData {
   subscription_plan_title?: string
   subscription_id?: string
   subscription_pre_consumed?: number
+  subscription_pre_consumed_money?: number
   subscription_post_delta?: number
+  subscription_post_delta_money?: number
   subscription_consumed?: number
+  subscription_consumed_money?: number
   subscription_remain?: number
+  subscription_remain_money?: number
   subscription_total?: number
+  subscription_total_money?: number
 }
 
 /**
@@ -372,6 +378,7 @@ export interface LogOtherData {
  */
 export interface LogStatistics {
   quota: number
+  money?: number
   rpm: number
   tpm: number
 }
@@ -418,6 +425,7 @@ export interface TaskLog {
   channel_id: number
   group: string
   quota: number
+  money?: number
   submit_time: number // seconds
   start_time?: number // seconds
   finish_time?: number // seconds
@@ -610,11 +618,15 @@ export interface UserInfo {
   username: string
   display_name?: string
   quota: number
+  money?: number
   used_quota: number
+  used_money?: number
   request_count: number
   group?: string
   aff_code?: string
   aff_count?: number
   aff_quota?: number
+  aff_money?: number
+  subscription_money?: number
   remark?: string
 }

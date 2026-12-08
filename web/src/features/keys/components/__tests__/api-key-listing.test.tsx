@@ -62,8 +62,8 @@ const key = apiKeySchema.parse({
   name: 'production',
   key: 'demo********1234',
   status: 1,
-  remain_quota: 40_000_000,
-  used_quota: 60_000_000,
+  remain_quota: 80,
+  used_quota: 120,
   unlimited_quota: false,
   expired_time: -1,
   created_time: 0,
@@ -155,7 +155,7 @@ afterEach(() => {
 it('shows desktop remaining and used amounts side by side without labels, with the currency only in the header', () => {
   renderQuota()
   expect(
-    screen.getByRole('columnheader', { name: 'Quota ($)' })
+    screen.getByRole('columnheader', { name: 'Balance ($)' })
   ).toBeInTheDocument()
   const trigger = screen.getByRole('button', {
     name: /Remaining 80; Remaining percentage 40%; Used amount 120/,
@@ -174,13 +174,13 @@ it('shows desktop remaining and used amounts side by side without labels, with t
 })
 
 it.each([
-  ['unused', 500000, 0, 100, 'text-emerald-500'],
-  ['low remaining', 150000, 350000, 30, 'text-amber-500'],
-  ['critical remaining', 50000, 450000, 10, 'text-rose-500'],
-  ['exhausted', 0, 500000, 0, null],
-  ['overdrawn', -50000, 500000, 0, null],
+  ['unused', 1, 0, 100, 'text-emerald-500'],
+  ['low remaining', 0.3, 0.7, 30, 'text-amber-500'],
+  ['critical remaining', 0.1, 0.9, 10, 'text-rose-500'],
+  ['exhausted', 0, 1, 0, null],
+  ['overdrawn', -0.1, 1, 0, null],
   ['zero total', 0, 0, 0, null],
-  ['negative total', -500000, 100000, 0, null],
+  ['negative total', -1, 0.2, 0, null],
 ])(
   'renders the %s progress without invalid values or hiding negative balances',
   (_label, remaining, used, percentage, color) => {
@@ -191,7 +191,7 @@ it.each([
     if (color) expect(progress).toHaveClass(color)
     if (remaining < 0) {
       expect(
-        within(button).getByText(remaining === -500000 ? '-1' : '-0.1')
+        within(button).getByText(remaining === -1 ? '-1' : '-0.1')
       ).toHaveClass('text-destructive')
     }
   }
@@ -209,7 +209,7 @@ it('shows unlimited with cumulative usage and explains it on demand', async () =
   const detail = await screen.findByRole('dialog')
   expect(within(detail).getByText('120')).toBeInTheDocument()
   expect(detail).toHaveTextContent(
-    'This API key has no quota limit. Requests still require available wallet or subscription quota.'
+    'This API key has no balance limit. Requests still require available wallet or subscription balance.'
   )
 })
 
@@ -223,7 +223,7 @@ it('keeps small custom-currency amounts exact and shows full values in the detai
   })
   renderQuota({ ...key, remain_quota: 0.0038, used_quota: 0.0022 })
   expect(
-    screen.getByRole('columnheader', { name: 'Quota (🐱)' })
+    screen.getByRole('columnheader', { name: 'Balance (🐱)' })
   ).toBeInTheDocument()
   const button = screen.getByRole('button')
   expect(button).toHaveTextContent('0.0038')
@@ -256,7 +256,7 @@ it('recalculates the progress when remaining quota is edited', () => {
   rerender(
     <I18nextProvider i18n={i18n}>
       <ApiKeyQuotaCell
-        apiKey={{ ...key, remain_quota: 90_000_000 }}
+        apiKey={{ ...key, remain_quota: 180 }}
         now={now}
       />
     </I18nextProvider>
@@ -285,7 +285,7 @@ it('opens details with the keyboard and restores focus when Escape closes them',
 })
 
 it('keeps a long amount within its column while showing the full amount in details', async () => {
-  renderQuota({ ...key, remain_quota: 123456789000000, used_quota: 0 })
+  renderQuota({ ...key, remain_quota: 246913578, used_quota: 0 })
   const button = screen.getByRole('button')
   expect(button).toHaveClass('w-full', 'min-w-0')
   expect(within(button).getByText('246,913,578')).toHaveClass('truncate')
@@ -361,7 +361,7 @@ it('combines creation and last use while keeping expiry, models and IP restricti
   ).toBeInTheDocument()
   const timeCell = screen.getByRole('cell', { name: /Created.*Last Used/ })
   expect(within(timeCell).getByText('Last Used')).toBeInTheDocument()
-  const quotaHeader = screen.getByRole('columnheader', { name: 'Quota ($)' })
+  const quotaHeader = screen.getByRole('columnheader', { name: 'Balance ($)' })
   const quotaTrigger = screen.getByRole('button', {
     name: /Remaining 80; Remaining percentage 40%; Used amount 120/,
   })
@@ -488,7 +488,7 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
   }))
   await renderKeysPage(1, {
     name: 'production-with-a-long-key-name',
-    used_quota: 2245080000,
+    used_quota: 4490.16,
     unlimited_quota: true,
     model_limits_enabled: true,
     model_limits: 'model-alpha,model-beta-with-a-long-name',

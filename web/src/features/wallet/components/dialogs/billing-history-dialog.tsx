@@ -248,8 +248,6 @@ export function BillingHistoryDialog({
                           </Label>
                           <div className='text-sm font-semibold'>
                             {formatQuotaWithCurrency(record.amount, {
-                              digitsLarge: 2,
-                              digitsSmall: 2,
                               abbreviate: false,
                             })}
                           </div>

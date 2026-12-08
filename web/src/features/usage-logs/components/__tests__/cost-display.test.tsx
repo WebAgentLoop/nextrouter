@@ -58,15 +58,15 @@ describe('log cost display', () => {
   })
 
   test.each([
-    { consumed: 12500, expected: '$0.025' },
+    { consumed: 0.025, expected: '$0.025' },
     { consumed: 0, expected: '$0' },
-    { consumed: 1, expected: '$0.000002' },
+    { consumed: 0.000002, expected: '$0.000002' },
     { consumed: undefined, expected: '$0.01' },
   ])(
     'shows subscription deduction $consumed without hover, falling back only when absent',
     ({ consumed, expected }) => {
       renderCost({
-        quota: 5000,
+        quota: 0.01,
         other: {
           billing_source: 'subscription',
           subscription_consumed: consumed,
@@ -83,8 +83,8 @@ describe('log cost display', () => {
 
   test('shows wallet cost and source icon without using subscription metadata', () => {
     renderCost({
-      quota: 5000,
-      other: { billing_source: 'wallet', subscription_consumed: 12500 },
+      quota: 0.01,
+      other: { billing_source: 'wallet', subscription_consumed: 0.025 },
       showBillingSource: true,
     })
 
@@ -96,7 +96,7 @@ describe('log cost display', () => {
 
   test('hides the wallet icon when subscriptions are unavailable', () => {
     renderCost({
-      quota: 5000,
+      quota: 0.01,
       other: { billing_source: 'wallet' },
       showBillingSource: false,
     })
@@ -108,8 +108,8 @@ describe('log cost display', () => {
 
   test('keeps the subscription icon on a subscription-billed log when billing sources are hidden', () => {
     renderCost({
-      quota: 5000,
-      other: { billing_source: 'subscription', subscription_consumed: 12500 },
+      quota: 0.01,
+      other: { billing_source: 'subscription', subscription_consumed: 0.025 },
       showBillingSource: false,
     })
 
@@ -119,7 +119,7 @@ describe('log cost display', () => {
   })
 
   test('keeps legacy cost visible without inventing a funding source', () => {
-    renderCost({ quota: 5000, other: null })
+    renderCost({ quota: 0.01, other: null })
 
     expect(screen.getByText('$0.01')).toBeVisible()
     expect(screen.queryByText('Wallet')).not.toBeInTheDocument()
@@ -129,7 +129,7 @@ describe('log cost display', () => {
 
   test('keeps a large amount unabridged in a single-line cost bubble', () => {
     const rendered = renderCost({
-      quota: 2147483647,
+      quota: 4294.9673,
       other: { billing_source: 'subscription' },
       showBillingSource: true,
     })
@@ -154,7 +154,7 @@ describe('log cost display', () => {
     'vertically centers the $source icon within its container',
     ({ source, label }) => {
       renderCost({
-        quota: 5000,
+        quota: 0.01,
         other: { billing_source: source },
         showBillingSource: true,
       })
@@ -176,7 +176,7 @@ describe('log cost display', () => {
     async ({ source, label }) => {
       const user = userEvent.setup()
       renderCost({
-        quota: 5000,
+        quota: 0.01,
         other: { billing_source: source },
         showBillingSource: true,
       })
@@ -198,7 +198,7 @@ describe('log cost display', () => {
 
   test('keeps the regular cost visible and adds an accessible surcharge marker', () => {
     renderCost({
-      quota: 12500,
+      quota: 0.025,
       other: {
         tool_surcharges: [{ name: 'lookup_customer', count: 1, price: 5 }],
       },
@@ -214,7 +214,7 @@ describe('log cost display', () => {
 
   test('shows subscription cost and source alongside the legacy surcharge marker', () => {
     renderCost({
-      quota: 5000,
+      quota: 0.01,
       other: {
         billing_source: 'subscription',
         web_search: true,

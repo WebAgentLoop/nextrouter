@@ -337,6 +337,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	// 5. 资金退款完成后再清除持久化标记。
 	// 回写失败必须显式告警，避免漏掉潜在的重复退款风险。
 	task.Quota = decimal.Zero
+	task.Money = decimal.Zero
 	if err := task.UpdateQuota(); err != nil {
 		logger.LogError(ctx, common.LogText("refund succeeded but clearing the task money failed, task %s: %s", task.TaskID, err.Error()))
 	}
@@ -378,6 +379,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualMoney dec
 	taskAdjustTokenQuota(ctx, task, moneyDelta)
 
 	task.Quota = actualMoney
+	task.Money = actualMoney
 	if err := task.UpdateQuota(); err != nil {
 		logger.LogError(ctx, common.LogText("failed to write back the settled task money, task %s: %s", task.TaskID, err.Error()))
 	}

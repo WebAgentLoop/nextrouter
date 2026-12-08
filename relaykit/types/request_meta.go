@@ -80,5 +80,8 @@ type RequestMeta struct {
 	OriginalModelName string `json:"original_model_name"`
 	UserUsingGroup    string `json:"user_using_group"`
 	PromptTokens      int    `json:"prompt_tokens"`
-	PreConsumedQuota  int    `json:"pre_consumed_quota"`
+	// Deprecated: use FinalPreConsumedQuota (decimal base money in the host
+	// relay info) instead of this int quota field. Kept for wire
+	// compatibility; do not delete or rename the JSON key.
+	PreConsumedQuota int `json:"pre_consumed_quota"`
 }

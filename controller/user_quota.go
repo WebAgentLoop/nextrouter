@@ -76,6 +76,14 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 	if req.Mode != "override" {
 		params["quota"] = req.Value
 	}
+	// 审计 op.params 双写 *_money：单轨 base money 下 money 即 quota 金额，
+	// 前端优先读 *_money，历史仅 quota 的记录仍可回退显示。
+	params["requested_quota_money"] = req.Value.InexactFloat64()
+	if req.Mode != "override" {
+		params["quota_money"] = req.Value.InexactFloat64()
+	}
+	params["from_money"] = adjustment.Before.InexactFloat64()
+	params["to_money"] = adjustment.After.InexactFloat64()
 	success = true
 	operation := model.AuditOperation{Action: action, Params: params}
 	model.RecordLogWithAdminInfo(adjustment.UserID, model.LogTypeTopup,

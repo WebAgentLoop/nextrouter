@@ -20,7 +20,8 @@ import (
 // temporarily overdraw a wallet, so callers that require non-negative credits
 // must apply their own positive check (same overdraft semantics as
 // ValidateWalletQuota). Overflow never wraps into a credit: oversized inputs
-// saturate at the bound and emit a SysError, mirroring quota_math.go.
+// saturate at the bound and emit a SysError. Single-track base-money ledger;
+// the legacy quota helper module has been removed, this file is the migrated implementation.
 
 // MaxMoney/MinMoney bound every ledger value. The cap keeps the smallest unit
 // (1e-8 base) far inside int64 range while leaving ample headroom for wallet
@@ -56,8 +57,8 @@ const (
 // MoneyClamp describes a single saturation event: a money conversion whose
 // input fell outside the ledger range (or was NaN/Inf) and was therefore
 // clamped. Units are base currency (decimal strings at ledger precision).
-// It mirrors QuotaClamp so Phase 2 billing paths can audit the same way:
-// capture the *Checked clamp and nest AuditMap() on the related log.
+// Single-track audit marker (quota ledger removed): capture the *Checked
+// clamp and nest AuditMap() on the related log.
 type MoneyClamp struct {
 	Op       string         `json:"op"`       // "MoneyFromFloat" | "MoneyRound" | "MoneyFromDecimal"
 	Kind     MoneyClampKind `json:"kind"`     // "overflow" | "underflow" | "nan"

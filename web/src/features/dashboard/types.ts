@@ -33,6 +33,7 @@ export interface QuotaDataItem {
   token_used?: number
   count?: number
   quota?: number
+  money?: number
 }
 
 export interface FlowQuotaDataItem {
@@ -48,6 +49,7 @@ export interface FlowQuotaDataItem {
   token_used?: number
   count?: number
   quota?: number
+  money?: number
 }
 
 export type FlowMetric = 'quota' | 'tokens' | 'requests'

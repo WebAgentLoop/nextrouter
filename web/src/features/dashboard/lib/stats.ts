@@ -40,8 +40,11 @@ export function calculateDashboardStats(data: QuotaDataItem[]) {
     (acc, item) => {
       const cacheRead = item.cache_read_tokens ?? 0
       const cacheCreation = item.cache_creation_tokens ?? 0
+      const quota = Number(item.quota) || 0
+      const moneyRaw = Number(item.money)
       return {
-        totalQuota: acc.totalQuota + (Number(item.quota) || 0),
+        totalQuota: acc.totalQuota + quota,
+        totalMoney: acc.totalMoney + (Number.isFinite(moneyRaw) ? moneyRaw : quota),
         totalCount: acc.totalCount + (Number(item.count) || 0),
         totalTokens: acc.totalTokens + (Number(item.token_used) || 0),
         totalCacheReadTokens:
@@ -54,6 +57,7 @@ export function calculateDashboardStats(data: QuotaDataItem[]) {
     },
     {
       totalQuota: 0,
+      totalMoney: 0,
       totalCount: 0,
       totalTokens: 0,
       totalCacheReadTokens: 0,

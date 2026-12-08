@@ -73,7 +73,7 @@ import {
   normalizeAdminPermissions,
   type AdminPermissionMatrix,
 } from '@/lib/admin-permissions'
-import { getCurrencyLabel } from '@/lib/currency'
+import { formatMoneyDirect, getCurrencyLabel } from '@/lib/currency'
 import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { accountPasswordSchema } from '@/lib/password-policy'
@@ -424,10 +424,10 @@ export function UsersMutateDrawer({
                 />
               </SideDrawerSection>
 
-              {/* Group & Quota Settings (Update only) */}
+              {/* Group & Balance Settings (Update only) */}
               {isUpdate && (
                 <SideDrawerSection>
-                  <h3 className='text-sm font-medium'>{t('Group & Quota')}</h3>
+                  <h3 className='text-sm font-medium'>{t('Group & Balance')}</h3>
 
                   <FormField
                     control={form.control}
@@ -458,14 +458,14 @@ export function UsersMutateDrawer({
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>
-                          {t('Remaining Quota ({{currency}})', {
+                          {t('Remaining Balance ({{currency}})', {
                             currency: currencyLabel,
                           })}
                         </FormLabel>
                         <div className='flex gap-2'>
                           <FormControl>
                             <Input
-                              value={(field.value || 0).toFixed(2)}
+                              value={formatMoneyDirect(field.value || 0)}
                               readOnly
                               className='flex-1'
                             />
@@ -476,11 +476,11 @@ export function UsersMutateDrawer({
                             onClick={() => setQuotaDialogOpen(true)}
                           >
                             <Pencil className='mr-1 h-4 w-4' />
-                            {t('Adjust Quota')}
+                            {t('Adjust Balance')}
                           </Button>
                         </div>
                         <FormDescription>
-                          {formatQuota(parseQuotaFromDollars(field.value || 0))}
+                          {formatQuota(field.value || 0)}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
@@ -602,7 +602,7 @@ export function UsersMutateDrawer({
         </SheetContent>
       </Sheet>
 
-      {/* Adjust Quota Dialog */}
+      {/* Adjust Balance Dialog */}
       {currentRow && (
         <UserQuotaDialog
           open={quotaDialogOpen}

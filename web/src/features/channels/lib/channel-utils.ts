@@ -16,8 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
-import { formatTimestampToDate } from '@/lib/format'
+import { formatCurrencyFromUSD } from '@/lib/currency'
+import {
+  formatQuota as formatQuotaDirect,
+  formatTimestampToDate,
+} from '@/lib/format'
 
 import {
   CHANNEL_STATUS_CONFIG,
@@ -487,13 +490,12 @@ export function formatTimestamp(timestamp: number): string {
 // Quota Formatting
 // ============================================================================
 
-/** Format quota units using the global currency display configuration. */
-export function formatQuota(quota: number): string {
-  return formatQuotaWithCurrency(quota, {
-    digitsLarge: 2,
-    digitsSmall: 4,
-    abbreviate: true,
-  })
+/**
+ * Format quota/money pair using the global base-money display.
+ * Legacy single-param shadow retained for call-site stability; prefers `money`.
+ */
+export function formatQuota(quota: number, money?: number | null): string {
+  return formatQuotaDirect(quota, money ?? quota)
 }
 
 // ============================================================================
@@ -653,6 +655,7 @@ export function aggregateChannelsByTag(
         status: undefined as unknown as number,
         group: '',
         used_quota: 0,
+        used_money: 0,
         response_time: 0,
         priority: -1 as unknown as number | null,
         weight: -1 as unknown as number | null,
@@ -676,8 +679,10 @@ export function aggregateChannelsByTag(
     tagRow.children.push(channel)
     const childCount = tagRow.children.length
 
-    // Aggregate used_quota (sum)
+    // Aggregate used_quota/used_money (sum, base money dual-write)
     tagRow.used_quota += channel.used_quota
+    tagRow.used_money =
+      (tagRow.used_money ?? 0) + (channel.used_money ?? channel.used_quota ?? 0)
 
     // Aggregate response_time (average)
     tagRow.response_time =

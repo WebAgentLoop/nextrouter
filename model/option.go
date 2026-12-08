@@ -709,8 +709,13 @@ func updateOptionMap(key string, value string) (err error) {
 			common.QuotaForInvitee = decimal.Zero
 		}
 	case "QuotaRemindThreshold":
+		// base money threshold at ledger precision (8dp); invalid input resets to zero.
 		if v, err := decimal.NewFromString(value); err == nil {
-			common.QuotaRemindThreshold = v
+			if normalized, _ := common.MoneyFromDecimalChecked(v); common.ValidateMoney(normalized) == nil {
+				common.QuotaRemindThreshold = normalized
+			} else {
+				common.QuotaRemindThreshold = decimal.Zero
+			}
 		} else {
 			common.QuotaRemindThreshold = decimal.Zero
 		}

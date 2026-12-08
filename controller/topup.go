@@ -185,10 +185,15 @@ func epayCallbackPartnerMatches(client *epay.Client, params map[string]string) b
 }
 
 func getPayMoney(amount int64, group string) float64 {
-	// Base-currency direct pricing: pay = amount * Price * topupGroupRatio * discount.
-	// Price is the base-currency unit price; topupGroupRatio stays a pure discount
-	// coefficient. The result is normalized to 8dp ledger precision.
+	// Fiat pricing: pay = display amount * Price * topupGroupRatio * discount.
+	// Price is the Epay fiat unit price (NOT base money, NOT BillingRate);
+	// topupGroupRatio stays a pure discount coefficient. The result is the
+	// fiat actually charged, normalized to 8dp ledger precision for storage.
 	// Single-track: display amount is USD, no quota-unit bridge.
+	// TopUp.Money semantics: Epay/Waffo(/Pancake)/Creem store this fiat
+	// charge here, while Stripe stores credited base money instead.
+	// Settlement unifies on base money as Amount * frozen BillingRate
+	// snapshot (Stripe credits stored Money directly); never mix the two.
 	dAmount := decimal.NewFromInt(amount)
 
 	topupGroupRatio := common.GetTopupGroupRatio(group)
@@ -228,6 +233,8 @@ func getMaxTopUpAmount() int64 {
 }
 
 func validateCreditedMoney(money decimal.Decimal) (decimal.Decimal, error) {
+	// Legacy naming: quota here means credited base money; keep the message
+	// keys stable and do not rename the helper.
 	if err := common.ValidateMoney(money); err != nil {
 		return decimal.Zero, common.NewMessage("Top-up quota exceeds the range the system can represent")
 	}
@@ -238,6 +245,8 @@ func validateCreditedMoney(money decimal.Decimal) (decimal.Decimal, error) {
 }
 
 func validateTopUpMoney(amount int64) (decimal.Decimal, error) {
+	// amount is the display-unit count; the result is base money. The
+	// amount/quota helper names are legacy; keep them and do not rename.
 	money, err := getTopUpMoney(amount)
 	if err == nil && money.GreaterThan(decimal.Zero) {
 		return money, nil
@@ -262,6 +271,7 @@ func paymentError(c *gin.Context, err error) {
 }
 
 func rejectInvalidCreditedQuota(c *gin.Context, userId int, money decimal.Decimal) bool {
+	// Legacy name: Quota here means credited base money; keep the name, do not rename.
 	creditedMoney, err := validateCreditedMoney(money)
 	if err == nil {
 		err = model.ValidateTopUpMoneyCapacity(userId, creditedMoney)
@@ -274,6 +284,7 @@ func rejectInvalidCreditedQuota(c *gin.Context, userId int, money decimal.Decima
 }
 
 func rejectInvalidTopUpQuota(c *gin.Context, userId int, amount int64) bool {
+	// Legacy name: Quota here means display amount/base money; keep the name, do not rename.
 	creditedMoney, err := validateTopUpMoney(amount)
 	if err == nil {
 		err = model.ValidateTopUpMoneyCapacity(userId, creditedMoney)
@@ -307,6 +318,7 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 	payMoney := getPayMoney(req.Amount, group)
+	// Fiat threshold: payMoney here is the gateway charge (fiat), not base money.
 	if payMoney < 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -342,6 +354,10 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 	amount := req.Amount
+	// TopUp row: Amount is the display-unit count; Money is the fiat actually
+	// charged (Epay path). This differs from Stripe, where Money stores
+	// credited base money. Settlement credits Amount * frozen BillingRate
+	// snapshot (see creditedTopUpMoney), so keep both fields.
 	topUp := &model.TopUp{
 		UserId:          id,
 		Amount:          decimal.NewFromInt(amount),
@@ -526,6 +542,7 @@ func RequestAmount(c *gin.Context) {
 		return
 	}
 	payMoney := getPayMoney(req.Amount, group)
+	// Fiat threshold: payMoney here is the gateway charge (fiat), not base money.
 	if payMoney <= 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return

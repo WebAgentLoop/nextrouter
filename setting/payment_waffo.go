@@ -19,8 +19,12 @@ var (
 	WaffoReturnUrl             string
 	WaffoSubscriptionReturnUrl string
 	WaffoCurrency              string
-	WaffoUnitPrice             float64 = 1.0
-	WaffoMinTopUp              int     = 1
+	// WaffoUnitPrice is the fiat/display unit price (per display unit), NOT
+	// base money and NOT BillingRate. Each gateway keeps its own unit-price
+	// scale; do not mix them or treat any UnitPrice as base.
+	WaffoUnitPrice float64 = 1.0
+	// WaffoMinTopUp is a display-unit count threshold, NOT base money.
+	WaffoMinTopUp int = 1
 )
 
 // GetWaffoPayMethods 从 options 读取 Waffo 支付方式配置

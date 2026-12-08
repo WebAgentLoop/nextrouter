@@ -550,8 +550,9 @@ func quotaReminderDue(userSetting dto.UserSetting, before decimal.Decimal, after
 		return false
 	}
 	threshold := common.QuotaRemindThreshold
+	// base money threshold at ledger precision (8dp); 0 uses the site default.
 	if userSetting.QuotaWarningThreshold != 0 {
-		threshold = decimal.NewFromFloat(userSetting.QuotaWarningThreshold)
+		threshold, _ = common.MoneyFromFloatChecked(userSetting.QuotaWarningThreshold)
 	}
 	return !before.LessThan(threshold) && after.LessThan(threshold)
 }

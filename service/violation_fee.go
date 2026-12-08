@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -82,23 +81,20 @@ func shouldChargeViolationFee(err *types.NewAPIError) bool {
 	return HasCSAMViolationMarker(err)
 }
 
-func calcViolationFeeMoney(amount, groupRatio float64, rate float64) decimal.Decimal {
+func calcViolationFeeMoney(amount, groupRatio float64) decimal.Decimal {
 	if amount <= 0 {
 		return decimal.Zero
 	}
 	if groupRatio <= 0 {
 		return decimal.Zero
 	}
-	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
-		return decimal.Zero
-	}
-	// Single-track: money = amount(USD) * groupRatio * BillingRate, half-away
+	// Single-track: money = amount(base money) * groupRatio, half-away
 	// 8dp via common.MoneyFromDecimalChecked. Fail-closed: a saturated
 	// product is never charged (returns Zero). saturateMoney already emits a
 	// SysError; the contextual line below keeps the inputs auditable.
-	money, clamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(amount).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromFloat(rate)))
+	money, clamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(amount).Mul(decimal.NewFromFloat(groupRatio)))
 	if clamp != nil {
-		common.SysError(common.LogText("violation fee clamped, skipped charge amount=%v group_ratio=%v rate=%v clamp=%v", amount, groupRatio, rate, clamp.AuditMap()))
+		common.SysError(common.LogText("violation fee clamped, skipped charge amount=%v group_ratio=%v clamp=%v", amount, groupRatio, clamp.AuditMap()))
 		return decimal.Zero
 	}
 	if money.LessThanOrEqual(decimal.Zero) {
@@ -126,7 +122,7 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 	}
 
 	groupRatio := relayInfo.PriceData.GroupRatioInfo.GroupRatio
-	feeMoney := calcViolationFeeMoney(settings.ViolationDeductionAmount, groupRatio, relayInfo.BillingRate)
+	feeMoney := calcViolationFeeMoney(settings.ViolationDeductionAmount, groupRatio)
 	if feeMoney.LessThanOrEqual(decimal.Zero) {
 		return false
 	}

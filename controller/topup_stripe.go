@@ -62,6 +62,7 @@ func (*StripeAdaptor) RequestAmount(c *gin.Context, req *StripePayRequest) {
 		return
 	}
 	payMoney := getStripePayMoney(float64(req.Amount), group)
+	// Fiat threshold: payMoney is the gateway charge (fiat), not base money.
 	if payMoney <= 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -276,7 +277,7 @@ func sessionAsyncPaymentFailed(ctx context.Context, event stripe.Event, callerIp
 	logger.LogInfo(ctx, common.LogText("Stripe top-up order marked as failed trade_no=%s client_ip=%s", referenceId, callerIp))
 }
 
-// fulfillOrder is the shared logic for crediting quota after payment is confirmed.
+// fulfillOrder is the shared logic for crediting base money after payment is confirmed.
 func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, customerId string, callerIp string) {
 	if len(referenceId) == 0 {
 		logger.LogWarn(ctx, common.LogText("Stripe order completion missing order number client_ip=%s", callerIp))
@@ -407,7 +408,9 @@ func genStripeLink(referenceId string, customerId string, email string, amount i
 }
 
 func GetChargedAmount(count float64, user model.User) float64 {
-	// Single-track: credited base money = count * top-up ratio * BillingRate.
+	// Credited base money = display count * top-up ratio * BillingRate snapshot.
+	// Legacy name: Amount/count here is the display-unit count; the result is
+	// base money (8dp). Keep the name, do not rename.
 	topUpGroupRatio := common.GetTopupGroupRatio(user.Group)
 	if topUpGroupRatio == 0 {
 		topUpGroupRatio = 1
@@ -424,8 +427,11 @@ func GetChargedAmount(count float64, user model.User) float64 {
 	return money.InexactFloat64()
 }
 
+// Deprecated: legacy name kept for compatibility (Quota here means credited
+// base money, not quota units). Do not rename; logic unchanged: credited
+// money = display amount * top-up ratio * BillingRate snapshot (8dp).
 func getStripeCreditedQuota(amount int64, group string) decimal.Decimal {
-	// Single-track: credited money = amount * top-up ratio * BillingRate (8dp).
+	// Single-track: credited base money, no quota-unit bridge.
 	topUpGroupRatio := common.GetTopupGroupRatio(group)
 	if topUpGroupRatio == 0 {
 		topUpGroupRatio = 1
@@ -434,8 +440,10 @@ func getStripeCreditedQuota(amount int64, group string) decimal.Decimal {
 }
 
 func getStripePayMoney(amount float64, group string) float64 {
-	// Base-currency direct pricing: pay = display * StripeUnitPrice *
-	// topupGroupRatio * discount, normalized to 8dp ledger precision.
+	// Fiat pricing: pay = display * StripeUnitPrice * topupGroupRatio * discount.
+	// StripeUnitPrice is fiat/display (NOT base money, NOT BillingRate); the
+	// gateway charge scale differs per gateway, do not mix them. The result
+	// is the fiat actually charged, normalized to 8dp for storage.
 	// Single-track: display is USD, no quota-unit bridge.
 	originalAmount := amount
 	// Using float64 for monetary calculations is acceptable here due to the small amounts involved

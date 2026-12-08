@@ -31,8 +31,10 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
+import { getCurrencyLabel } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
 import { isRedemptionExpired } from '../lib'
@@ -77,6 +79,8 @@ interface RedemptionsMobileListProps {
 
 export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
   const { t } = useTranslation()
+  useSystemConfigStore((state) => state.config.currency)
+  const currencyLabel = getCurrencyLabel()
   const rows = props.table.getRowModel().rows
 
   if (props.isLoading) return <RedemptionsMobileSkeleton />
@@ -162,7 +166,9 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
             </div>
 
             <div className='flex items-center justify-between gap-2 text-xs'>
-              <span className='text-muted-foreground'>{t('Quota')}</span>
+              <span className='text-muted-foreground'>
+                {t('Amount ({{currency}})', { currency: currencyLabel })}
+              </span>
               <span className='font-medium tabular-nums'>
                 {formatQuota(redemption.quota)}
               </span>

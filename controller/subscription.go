@@ -118,10 +118,12 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 
 // ---- Admin APIs ----
 
-// validateSubscriptionPlanMoney normalizes PriceAmount/TotalAmount to 8dp
-// half-away (common.MoneyFromDecimalChecked) and enforces ledger bounds.
-// PriceAmount is base money capped at 9999; TotalAmount 0 means unlimited,
-// otherwise it must fit the ledger (common.MaxMoney). Both stay non-negative.
+// validateSubscriptionPlanMoney normalizes PriceAmount/TotalAmount to base
+// money 8dp half-away (common.MoneyFromDecimalChecked) and enforces ledger bounds.
+// PriceAmount is base money capped at 9999; TotalAmount is base money with
+// 0 = unlimited, otherwise it must fit the ledger (common.MaxMoney).
+// Both stay non-negative. The amount/quota names elsewhere are legacy;
+// keep them and do not rename.
 func validateSubscriptionPlanMoney(plan *model.SubscriptionPlan) error {
 	if plan.PriceAmount.IsNegative() {
 		return common.NewMessage("Price cannot be negative")
@@ -138,15 +140,15 @@ func validateSubscriptionPlanMoney(plan *model.SubscriptionPlan) error {
 		return common.NewMessage("Price cannot exceed 9999")
 	}
 	if plan.TotalAmount.IsNegative() {
-		return common.NewMessage("Total quota cannot be negative")
+		return common.NewMessage("Total balance cannot be negative")
 	}
 	total, clamp := common.MoneyFromDecimalChecked(plan.TotalAmount)
 	if clamp != nil {
-		return common.NewMessage("Total quota exceeds the maximum allowed")
+		return common.NewMessage("Total balance exceeds the maximum allowed")
 	}
 	plan.TotalAmount = total
 	if err := common.ValidateMoney(plan.TotalAmount); err != nil {
-		return common.NewMessage("Total quota exceeds the maximum allowed")
+		return common.NewMessage("Total balance exceeds the maximum allowed")
 	}
 	return nil
 }
@@ -193,6 +195,8 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 	if req.Plan.Currency == "" {
 		req.Plan.Currency = "USD"
 	}
+	// Currency stays forced to the legacy "USD" label for DB compatibility.
+	// Amounts are base money regardless; display via BaseCurrencySymbol.
 	req.Plan.Currency = "USD"
 	if req.Plan.AllowBalancePay == nil {
 		req.Plan.AllowBalancePay = common.GetPointer(true)
@@ -265,6 +269,8 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 	if req.Plan.Currency == "" {
 		req.Plan.Currency = "USD"
 	}
+	// Currency stays forced to the legacy "USD" label for DB compatibility.
+	// Amounts are base money regardless; display via BaseCurrencySymbol.
 	req.Plan.Currency = "USD"
 	if req.Plan.DurationUnit == "" {
 		req.Plan.DurationUnit = model.SubscriptionDurationMonth

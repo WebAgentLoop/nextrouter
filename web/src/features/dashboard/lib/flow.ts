@@ -159,7 +159,7 @@ function isFlowNodeKind(value: unknown): value is FlowNodeKind {
 
 function rowMetrics(row: FlowQuotaDataItem): FlowMetrics {
   return {
-    quota: numberValue(row.quota),
+    quota: numberValue(row.money ?? row.quota),
     tokens: numberValue(row.token_used),
     requests: numberValue(row.count),
   }

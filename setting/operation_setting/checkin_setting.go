@@ -2,18 +2,18 @@ package operation_setting
 
 import "github.com/QuantumNous/new-api/setting/config"
 
-// CheckinSetting 签到功能配置
+// CheckinSetting 签到功能配置（单轨本位币：金额均为 base money，8dp）
 type CheckinSetting struct {
-	Enabled  bool `json:"enabled"`   // 是否启用签到功能
-	MinQuota int  `json:"min_quota"` // 签到最小额度奖励
-	MaxQuota int  `json:"max_quota"` // 签到最大额度奖励
+	Enabled  bool    `json:"enabled"`   // 是否启用签到功能
+	MinQuota float64 `json:"min_quota"` // 签到最小奖励（本位币）
+	MaxQuota float64 `json:"max_quota"` // 签到最大奖励（本位币）
 }
 
 // 默认配置
 var checkinSetting = CheckinSetting{
 	Enabled:  false, // 默认关闭
-	MinQuota: 1000,  // 默认最小额度 1000 (约 0.002 USD)
-	MaxQuota: 10000, // 默认最大额度 10000 (约 0.02 USD)
+	MinQuota: 0.002, // 默认最小奖励 0.002 base（历史 1000 quota units）
+	MaxQuota: 0.02,  // 默认最大奖励 0.02 base（历史 10000 quota units）
 }
 
 func init() {
@@ -31,7 +31,7 @@ func IsCheckinEnabled() bool {
 	return checkinSetting.Enabled
 }
 
-// GetCheckinQuotaRange 获取签到额度范围
-func GetCheckinQuotaRange() (min, max int) {
+// GetCheckinQuotaRange 获取签到奖励范围（本位币）
+func GetCheckinQuotaRange() (min, max float64) {
 	return checkinSetting.MinQuota, checkinSetting.MaxQuota
 }

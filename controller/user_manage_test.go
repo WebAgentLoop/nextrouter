@@ -288,9 +288,10 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			assert.Equal(t, tc.action, other.Op.Action)
 			params, err := common.Marshal(other.Op.Params)
 			require.NoError(t, err)
-			expectedParams := model.AuditFields{"target_user_id": user.Id, "target_username": user.Username, "mode": tc.mode, "requested_quota": decimal.NewFromInt(int64(tc.value)).String(), "from": decimal.NewFromInt(1000).String(), "to": decimal.NewFromInt(int64(tc.wantQuota)).String()}
+			expectedParams := model.AuditFields{"target_user_id": user.Id, "target_username": user.Username, "mode": tc.mode, "requested_quota": decimal.NewFromInt(int64(tc.value)).String(), "requested_quota_money": float64(tc.value), "from": decimal.NewFromInt(1000).String(), "from_money": float64(1000), "to": decimal.NewFromInt(int64(tc.wantQuota)).String(), "to_money": float64(tc.wantQuota)}
 			if tc.mode != "override" {
 				expectedParams["quota"] = decimal.NewFromInt(int64(tc.value)).String()
+				expectedParams["quota_money"] = float64(tc.value)
 			}
 			expected, err := common.Marshal(expectedParams)
 			require.NoError(t, err)

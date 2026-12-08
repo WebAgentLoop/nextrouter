@@ -391,7 +391,7 @@ function BillingBreakdown(props: {
       )}
       <DetailRow
         label={t('Total Cost')}
-        value={formatLogQuota(log.quota)}
+        value={formatLogQuota(log.quota, log.money ?? log.quota)}
         mono
       />
     </DetailSection>
@@ -932,7 +932,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             )}
             <DetailRow
               label={t('Fee Amount')}
-              value={formatLogQuota(other.fee_quota ?? props.log.quota)}
+              value={formatLogQuota(other.fee_quota ?? props.log.quota, other.fee_money ?? props.log.money ?? props.log.quota)}
               mono
             />
           </DetailSection>
@@ -1347,7 +1347,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             {other.subscription_pre_consumed != null && (
               <DetailRow
                 label={t('Pre-consumed')}
-                value={formatLogQuota(other.subscription_pre_consumed)}
+                value={formatLogQuota(other.subscription_pre_consumed, other.subscription_pre_consumed_money ?? other.subscription_pre_consumed)}
                 mono
               />
             )}
@@ -1355,21 +1355,21 @@ export function DetailsDialog(props: DetailsDialogProps) {
               other.subscription_post_delta !== 0 && (
                 <DetailRow
                   label={t('Post Delta')}
-                  value={formatLogQuota(other.subscription_post_delta)}
+                  value={formatLogQuota(other.subscription_post_delta, other.subscription_post_delta_money ?? other.subscription_post_delta)}
                   mono
                 />
               )}
             {other.subscription_consumed != null && (
               <DetailRow
                 label={t('Final Consumed')}
-                value={formatLogQuota(other.subscription_consumed)}
+                value={formatLogQuota(other.subscription_consumed, other.subscription_consumed_money ?? other.subscription_consumed)}
                 mono
               />
             )}
             {other.subscription_remain != null && (
               <DetailRow
                 label={t('Remaining')}
-                value={`${formatLogQuota(other.subscription_remain)}${other.subscription_total != null ? ` / ${formatLogQuota(other.subscription_total)}` : ''}`}
+                value={`${formatLogQuota(other.subscription_remain, other.subscription_remain_money ?? other.subscription_remain)}${other.subscription_total != null ? ` / ${formatLogQuota(other.subscription_total, other.subscription_total_money ?? other.subscription_total)}` : ''}`}
                 mono
               />
             )}

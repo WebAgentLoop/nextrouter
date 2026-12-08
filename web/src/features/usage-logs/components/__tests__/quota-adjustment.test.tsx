@@ -96,10 +96,14 @@ const cases = [
       target_user_id: 42,
       target_username: 'quota-owner',
       mode: 'add',
-      requested_quota: 500000,
-      quota: 500000,
-      from: 500000,
-      to: 1000000,
+      requested_quota: 1,
+      requested_quota_money: 1,
+      quota: 1,
+      quota_money: 1,
+      from: 1,
+      from_money: 1,
+      to: 2,
+      to_money: 2,
     },
     english:
       'Increase quota for user “quota-owner” (ID: 42) · Requested quota: $1 · $1 → $2',
@@ -107,21 +111,21 @@ const cases = [
   },
   {
     action: 'user.quota_add',
-    params: { quota: 500000 },
+    params: { quota: 1, quota_money: 1 },
     english:
       'Increase user quota · Target not recorded · Requested quota: $1 · Not recorded → Not recorded',
     chinese: '增加用户额度 · 目标未记录 · 请求数额：$1 · 未记录 → 未记录',
   },
   {
     action: 'user.quota_subtract',
-    params: { quota: 500000 },
+    params: { quota: 1, quota_money: 1 },
     english:
       'Decrease user quota · Target not recorded · Requested quota: $1 · Not recorded → Not recorded',
     chinese: '减少用户额度 · 目标未记录 · 请求数额：$1 · 未记录 → 未记录',
   },
   {
     action: 'user.quota_override',
-    params: { from: 500000, to: 0 },
+    params: { from: 1, from_money: 1, to: 0, to_money: 0 },
     english:
       'Override user quota · Target not recorded · Requested quota: $0 · $1 → $0',
     chinese: '覆盖用户额度 · 目标未记录 · 请求数额：$0 · $1 → $0',

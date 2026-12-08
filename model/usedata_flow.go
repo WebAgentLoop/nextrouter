@@ -21,6 +21,21 @@ type FlowQuotaData struct {
 	TokenUsed   int             `json:"token_used" gorm:"column:token_used"`
 	Count       int             `json:"count" gorm:"column:count"`
 	Quota       decimal.Decimal `json:"quota" gorm:"column:quota"`
+	// Money 与 Quota 同为 base money decimal(24,8)，新写直接双写；历史旧 units
+	// 已由迁移转换，运行时 Money 为零回退取 Quota。三库 decimal(24,8) 兼容，
+	// 本次仅跑 SQLite 单测，需补跑 MySQL/PG。
+	Money decimal.Decimal `json:"money,omitempty" gorm:"column:money;type:decimal(24,8);default:0"`
+}
+
+func backfillFlowQuotaDataMoney(rows []*FlowQuotaData) {
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		if row.Money.IsZero() && !row.Quota.IsZero() {
+			row.Money = row.Quota
+		}
+	}
 }
 
 func GetFlowQuotaData(startTime int64, endTime int64, username string, userID int, role int) ([]*FlowQuotaData, error) {
@@ -44,7 +59,7 @@ func flowQuotaBaseQuery(startTime int64, endTime int64) *gorm.DB {
 func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	err := flowQuotaBaseQuery(startTime, endTime).
-		Select("token_id, use_group, model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("token_id, use_group, model_name, sum(count) as count, sum(quota) as quota, sum(money) as money, sum(token_used) as token_used").
 		Where("user_id = ?", userID).
 		Group("token_id, use_group, model_name").
 		Order("quota DESC").
@@ -52,13 +67,14 @@ func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQu
 	if err != nil {
 		return nil, err
 	}
+	backfillFlowQuotaDataMoney(rows)
 	return rows, fillFlowTokenNames(rows)
 }
 
 func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	query := flowQuotaBaseQuery(startTime, endTime).
-		Select("user_id, username, use_group, model_name, channel_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used")
+		Select("user_id, username, use_group, model_name, channel_id, sum(count) as count, sum(quota) as quota, sum(money) as money, sum(token_used) as token_used")
 	if username != "" {
 		query = query.Where("username = ?", username)
 	}
@@ -69,13 +85,14 @@ func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*
 	if err != nil {
 		return nil, err
 	}
+	backfillFlowQuotaDataMoney(rows)
 	return rows, fillFlowChannelNames(rows)
 }
 
 func getRootFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	query := flowQuotaBaseQuery(startTime, endTime).
-		Select("user_id, username, node_name, token_id, use_group, model_name, channel_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used")
+		Select("user_id, username, node_name, token_id, use_group, model_name, channel_id, sum(count) as count, sum(quota) as quota, sum(money) as money, sum(token_used) as token_used")
 	if username != "" {
 		query = query.Where("username = ?", username)
 	}
@@ -86,6 +103,7 @@ func getRootFlowQuotaData(startTime int64, endTime int64, username string) ([]*F
 	if err != nil {
 		return nil, err
 	}
+	backfillFlowQuotaDataMoney(rows)
 	if err := fillFlowTokenNames(rows); err != nil {
 		return rows, err
 	}

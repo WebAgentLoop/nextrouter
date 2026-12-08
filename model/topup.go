@@ -14,9 +14,16 @@ import (
 )
 
 type TopUp struct {
-	Id              int             `json:"id"`
-	UserId          int             `json:"user_id" gorm:"index"`
-	Amount          decimal.Decimal `json:"amount" gorm:"type:decimal(24,8);default:0"`
+	Id     int `json:"id"`
+	UserId int `json:"user_id" gorm:"index"`
+	// Amount is the display-unit count (Creem stores display USD here).
+	// Settlement credits Amount * frozen BillingRate snapshot, except Stripe
+	// which credits the stored Money directly (see creditedTopUpMoney).
+	Amount decimal.Decimal `json:"amount" gorm:"type:decimal(24,8);default:0"`
+	// Money is the order-time money snapshot: fiat actually charged for
+	// Epay/Waffo(/Pancake)/Creem, credited base money for Stripe. Webhook
+	// settlement unifies on base money via the BillingRate snapshot, never
+	// the live rate.
 	Money           decimal.Decimal `json:"money" gorm:"type:decimal(24,8);default:0"`
 	TradeNo         string          `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string          `json:"payment_method" gorm:"type:varchar(50)"`
@@ -57,10 +64,11 @@ var (
 	ErrPaymentMethodMismatch = errors.New("payment method mismatch")
 	ErrTopUpNotFound         = errors.New("topup not found")
 	ErrTopUpStatusInvalid    = errors.New("topup status invalid")
-	// The quota errors reach the web console, so they carry message keys.
-	ErrInvalidTopUpQuota        error = common.NewMessage("Invalid top-up quota")
-	ErrTopUpQuotaLimitExceeded  error = common.NewMessage("Top-up quota limit exceeded")
-	ErrWalletQuotaLimitExceeded error = common.NewMessage("Wallet quota limit exceeded")
+	// These amount/balance errors reach the web console, so they carry message keys.
+	// Legacy variable names keep Quota for compatibility; do not rename.
+	ErrInvalidTopUpQuota        error = common.NewMessage("Invalid top-up amount")
+	ErrTopUpQuotaLimitExceeded  error = common.NewMessage("Top-up amount limit exceeded")
+	ErrWalletQuotaLimitExceeded error = common.NewMessage("Wallet balance limit exceeded")
 )
 
 // Single-track base-currency top-up (money only).
@@ -203,6 +211,7 @@ func topUpMoneyMaxCurrent(creditedMoney decimal.Decimal) (decimal.Decimal, error
 // ValidateTopUpQuotaCapacity performs the user-facing pre-payment check. The
 // settlement path repeats the same invariant with an atomic conditional
 // update, because the wallet balance can change after checkout creation.
+// Legacy name: Quota here means credited base money; keep the name, do not rename.
 func ValidateTopUpQuotaCapacity(userId int, creditedMoney decimal.Decimal) error {
 	maxCurrent, err := topUpMoneyMaxCurrent(creditedMoney)
 	if err != nil {
@@ -222,6 +231,7 @@ func ValidateTopUpQuotaCapacity(userId int, creditedMoney decimal.Decimal) error
 // creditTopUpQuota atomically enforces the wallet ceiling while adding money.
 // Keeping the predicate and increment in one UPDATE prevents two
 // concurrent callbacks from both passing a separate read/check.
+// Legacy name: Quota here means base money; keep the name, do not rename.
 func creditTopUpQuota(tx *gorm.DB, userId int, creditedMoney decimal.Decimal, updates map[string]any) error {
 	maxCurrent, err := topUpMoneyMaxCurrent(creditedMoney)
 	if err != nil {

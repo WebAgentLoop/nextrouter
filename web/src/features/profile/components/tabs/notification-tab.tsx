@@ -35,8 +35,9 @@ import {
 import { getCurrencyLabel } from '@/lib/currency'
 import {
   formatQuota,
+  getEditableQuotaStep,
   parseQuotaFromDollars,
-  quotaUnitsToDollars,
+  quotaUnitsToEditableAmount,
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
@@ -82,7 +83,7 @@ export function NotificationTab({
   const [thresholdInput, setThresholdInput] = useState(() => {
     const next = normalizeUserSettings(profile?.setting)
     return next.quota_warning_threshold
-      ? String(quotaUnitsToDollars(next.quota_warning_threshold))
+      ? String(quotaUnitsToEditableAmount(next.quota_warning_threshold))
       : ''
   })
   const [prevProfileSetting, setPrevProfileSetting] = useState(profile?.setting)
@@ -94,7 +95,7 @@ export function NotificationTab({
       // 0 means the site default and shows as an empty input.
       setThresholdInput(
         next.quota_warning_threshold
-          ? String(quotaUnitsToDollars(next.quota_warning_threshold))
+          ? String(quotaUnitsToEditableAmount(next.quota_warning_threshold))
           : ''
       )
     }
@@ -354,7 +355,7 @@ export function NotificationTab({
                         type='number'
                         className='h-9'
                         min={0}
-                        step={0.01}
+                        step={getEditableQuotaStep()}
                         value={thresholdInput}
                         onChange={(e) => {
                           const value = e.target.value
@@ -367,7 +368,7 @@ export function NotificationTab({
                           )
                         }}
                         placeholder={String(
-                          quotaUnitsToDollars(quotaRemindThreshold)
+                          quotaUnitsToEditableAmount(quotaRemindThreshold)
                         )}
                       />
                       <p className='text-muted-foreground text-xs'>

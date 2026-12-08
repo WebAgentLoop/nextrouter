@@ -161,9 +161,14 @@ type SubscriptionPlan struct {
 	Title    string `json:"title" gorm:"type:varchar(128);not null"`
 	Subtitle string `json:"subtitle" gorm:"type:varchar(255);default:''"`
 
-	// Display money amount (follow existing code style: float64 for money)
+	// PriceAmount is base money (decimal(24,8), 8dp), capped at 9999. NOT fiat
+	// and NOT BillingRate: it is already the ledger amount to charge/deduct.
 	PriceAmount decimal.Decimal `json:"price_amount" gorm:"type:decimal(24,8);not null;default:0"`
-	Currency    string          `json:"currency" gorm:"type:varchar(8);not null;default:'USD'"`
+	// Currency is a legacy display label, historically always "USD". Amounts
+	// are base money regardless of this field; new code MUST use
+	// operation_setting.GetBaseCurrencySymbol() for display and MUST NOT branch
+	// settlement on Currency. The column default stays 'USD' for DB compatibility.
+	Currency string `json:"currency" gorm:"type:varchar(8);not null;default:'USD'"`
 
 	DurationUnit  string `json:"duration_unit" gorm:"type:varchar(16);not null;default:'month'"`
 	DurationValue int    `json:"duration_value" gorm:"type:int;not null;default:1"`
@@ -190,7 +195,7 @@ type SubscriptionPlan struct {
 	// Downgrade user group on expiry (empty = revert to the group held before purchase)
 	DowngradeGroup string `json:"downgrade_group" gorm:"type:varchar(64);default:''"`
 
-	// Total quota (amount in quota units, 0 = unlimited)
+	// TotalAmount is base money (decimal(24,8), 8dp), 0 = unlimited.
 	TotalAmount decimal.Decimal `json:"total_amount" gorm:"type:decimal(24,8);not null;default:0"`
 
 	// Quota reset period for plan
@@ -224,10 +229,12 @@ func (p *SubscriptionPlan) NormalizeDefaults() {
 
 // Subscription order (payment -> webhook -> create UserSubscription)
 type SubscriptionOrder struct {
-	Id     int             `json:"id"`
-	UserId int             `json:"user_id" gorm:"index"`
-	PlanId int             `json:"plan_id" gorm:"index"`
-	Money  decimal.Decimal `json:"money" gorm:"type:decimal(24,8);default:0"`
+	Id     int `json:"id"`
+	UserId int `json:"user_id" gorm:"index"`
+	PlanId int `json:"plan_id" gorm:"index"`
+	// Money is base money (decimal(24,8), 8dp): plan.PriceAmount snapshot at
+	// order time. Settlement deducts/credits this ledger amount directly.
+	Money decimal.Decimal `json:"money" gorm:"type:decimal(24,8);default:0"`
 
 	TradeNo         string `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string `json:"payment_method" gorm:"type:varchar(50)"`
@@ -267,6 +274,8 @@ type UserSubscription struct {
 	UserId int `json:"user_id" gorm:"index;index:idx_user_sub_active,priority:1"`
 	PlanId int `json:"plan_id" gorm:"index"`
 
+	// AmountTotal/AmountUsed are base money (decimal(24,8), 8dp). The
+	// amount/quota names are legacy; keep them and do not rename.
 	AmountTotal decimal.Decimal `json:"amount_total" gorm:"type:decimal(24,8);not null;default:0"`
 	AmountUsed  decimal.Decimal `json:"amount_used" gorm:"type:decimal(24,8);not null;default:0"`
 

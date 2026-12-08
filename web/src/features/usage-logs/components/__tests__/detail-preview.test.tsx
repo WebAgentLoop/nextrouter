@@ -58,7 +58,8 @@ function makeLog(other: LogOtherData, type = 2): UsageLog {
     username: 'user',
     token_name: 'token',
     model_name: 'wan2.5-i2v-preview',
-    quota: 5000,
+    quota: 0.01,
+    money: 0.01,
     prompt_tokens: 0,
     completion_tokens: 0,
     use_time: 0,
@@ -191,7 +192,7 @@ test.each([
   {
     name: 'standard',
     other: { model_ratio: 1, completion_ratio: 2 },
-    expected: 'Standard · $2 / $4/M',
+    expected: 'Standard · $1 / $2/M',
   },
   {
     name: 'zero price fallback',

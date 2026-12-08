@@ -106,7 +106,7 @@ Anthropic 的独立缓存计数语义不采用这一 OpenAI 图片拆分。
 管理界面先用该快照显示左右对照预览，确认后才更新草稿；取消不改变原草稿。
 保存仍使用现有 `PATCH /api/option/model_pricing` 及 `expected_version` 冲突检查。
 
-倍率转换以 `ModelRatio * 1000000 / QuotaPerUnit` 得到 USD/百万 tokens 的基础单价，
+倍率转换以 `ModelRatio * 1000000 / legacyQuotaPerUnit`（历史额度刻度 500000，仅用于旧定价一次性迁移）得到 USD/百万 tokens 的基础单价，
 保留输出、缓存读取、适用的缓存创建和图片输入的生效倍率及显式零值。
 常规按次价格转换为 `tier("request", fixed(price))`。旧价格字段继续保存，供切回旧模式使用。
 转换后的预扣及舍入采用表达式规则，不保证旧模式每笔舍入结果完全一致。
@@ -225,7 +225,7 @@ including branches that optimization or short-circuiting would skip. Existing
 expressions without `fixed()` retain their original grammar and behavior.
 
 `fixed(amount)` returns `amount * 1,000,000` internally, preserving v1's existing
-quota conversion and rounding. Pre-consume matches conditions using estimates;
+money conversion and rounding. Pre-consume matches conditions using estimates;
 settlement reevaluates against actual or existing locally estimated usage and
 reconciles any change of branch through the normal billing session. Missing
 upstream usage retains the existing estimation path; an actual request-priced
@@ -381,8 +381,8 @@ Task usage billing has a deliberately different conversion rule from token
 billing:
 
 ```
-task quota = expression output in USD * QuotaPerUnit * groupRatio
-token quota = expression output in $/1M tokens / 1,000,000 * QuotaPerUnit * groupRatio
+task money = expression output in USD * BillingRate * groupRatio
+token money = expression output in $/1M tokens / 1,000,000 * BillingRate * groupRatio
 ```
 
 In other words, a task expression already returns the request's dollar cost.
@@ -481,10 +481,10 @@ When a request arrives and the model uses `tiered_expr` billing:
 1. Loads expression from `billing_setting.GetBillingExpr()`
 2. Builds `RequestInput` (headers + body) for `param()` / `header()` functions
 3. Runs the expression with locally estimated input tokens (`P` and `Len`) and zero output tokens (`C=0`). Client output limits do not affect the reservation. If request token estimation is disabled, the estimated input is zero.
-4. Converts output to quota: `rawCost / 1,000,000 * QuotaPerUnit`. For token-priced leaves, multiplies this reservation by `quota_setting.pre_consume_multiplier` (default 1; any finite positive decimal). The multiplier does not change context-length tier selection, actual settlement, or request-priced leaves. The snapshot freezes the multiplier for image quantity retries; group retries reuse the multiplied reservation. Older snapshots with no multiplier retain a factor of 1.
+4. Converts output to money: `money = exprUSD / 1,000,000 * BillingRate * groupRatio`. For token-priced leaves, multiplies this reservation by `quota_setting.pre_consume_multiplier` (default 1; any finite positive decimal). The multiplier does not change context-length tier selection, actual settlement, or request-priced leaves. The snapshot freezes the multiplier for image quantity retries; group retries reuse the multiplied reservation. Older snapshots with no multiplier retain a factor of 1.
 5. Creates `BillingSnapshot` and stores it on `RelayInfo`. Expression and request state stay frozen for settlement. An auto-group retry refreshes group-dependent fields from the selected group before the next upstream attempt. If a free initial group skipped pre-consume and the retry selects a paid group, the billing session is created before that attempt. If an existing session moves to a more expensive group, its reservation is raised to that group's estimate before sending; cheaper groups are refunded only after actual usage is settled.
 
-Wallet trust bypass uses `quota_setting.trust_quota_usd` (default 10 USD; 0 disables bypass). Both the wallet and any limited API token must exceed the threshold. The wallet must still cover the estimated reservation before bypass is considered. Subscriptions and asynchronous tasks do not use this bypass. Legacy token-ratio pricing also reserves estimated input cost times the multiplier, without the former `PreConsumedQuota` floor or output-token estimate. Task usage pricing is unchanged.
+Wallet trust bypass uses `quota_setting.trust_quota_usd` (default 10 base money; 0 disables bypass). Both the wallet and any limited API token must exceed the threshold. The wallet must still cover the estimated reservation before bypass is considered. Subscriptions and asynchronous tasks do not use this bypass. Legacy token-ratio pricing also reserves estimated input cost times the multiplier, without the former `PreConsumedQuota` floor or output-token estimate. Task usage pricing is unchanged.
 
 ### 4. Settlement (Actual Billing)
 
@@ -539,13 +539,13 @@ This ensures that heavy cache usage doesn't cause the tier condition to incorrec
 
 ### Quota Conversion
 
-Expression coefficients are $/1M tokens. Conversion to internal quota:
+Expression coefficients are $/1M tokens. Conversion to base money:
 
 ```
-quota = exprOutput / 1,000,000 * QuotaPerUnit * groupRatio
+money = exprOutput / 1,000,000 * BillingRate * groupRatio
 ```
 
-This matches the per-call billing pattern: `quota = modelPrice * QuotaPerUnit * groupRatio`.
+This matches the per-call billing pattern: `money = modelPrice * BillingRate * groupRatio`.
 
 ### Expression Versioning
 

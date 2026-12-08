@@ -56,6 +56,7 @@ import type {
   PlanRecord,
   UserSubscriptionRecord,
 } from '@/features/subscriptions/types'
+import { formatMoneyDirect } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -481,7 +482,7 @@ export function SubscriptionPlansCard(props: SubscriptionPlansCardProps) {
                         </div>
                       )}
                       <div className='text-muted-foreground mt-1'>
-                        {t('Total Quota')}:{' '}
+                        {t('Total Balance')}:{' '}
                         {totalAmount > 0 ? (
                           <Tooltip>
                             <TooltipTrigger
@@ -492,8 +493,10 @@ export function SubscriptionPlansCard(props: SubscriptionPlansCardProps) {
                               {formatQuota(remainAmount)}
                             </TooltipTrigger>
                             <TooltipContent>
-                              {t('Raw Quota')}: {usedAmount}/{totalAmount} ·{' '}
-                              {t('Remaining')} {remainAmount}
+                              {formatMoneyDirect(usedAmount)}/
+                              {formatMoneyDirect(totalAmount)} ·{' '}
+                              {t('Remaining')}{' '}
+                              {formatMoneyDirect(remainAmount)}
                             </TooltipContent>
                           </Tooltip>
                         ) : (
@@ -541,8 +544,8 @@ export function SubscriptionPlansCard(props: SubscriptionPlansCardProps) {
                   ? `${t('Quota Reset')}: ${formatResetPeriod(plan, t)}`
                   : null,
                 totalAmount > 0
-                  ? `${t('Total Quota')}: ${formatQuota(totalAmount)}`
-                  : `${t('Total Quota')}: ${t('Unlimited')}`,
+                  ? `${t('Total Balance')}: ${formatQuota(totalAmount)}`
+                  : `${t('Total Balance')}: ${t('Unlimited')}`,
                 limit > 0 ? `${t('Purchase Limit')}: ${limit}` : null,
                 plan.upgrade_group
                   ? `${t('Upgrade Group')}: ${plan.upgrade_group}`

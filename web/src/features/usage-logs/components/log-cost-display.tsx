@@ -39,6 +39,7 @@ import type { LogOtherData } from '../types'
 
 interface LogCostDisplayProps {
   quota: number
+  money?: number | null
   other: LogOtherData | null
   showBillingSource?: boolean
 }
@@ -83,8 +84,8 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
   const isSubscription = props.other?.billing_source === 'subscription'
   const showToolSurcharge = hasToolSurcharge(props.other)
   const quota = isSubscription
-    ? (props.other?.subscription_consumed ?? props.quota)
-    : props.quota
+    ? (props.other?.subscription_consumed ?? props.money ?? props.quota)
+    : (props.money ?? props.quota)
   let source: string | undefined
 
   // A log billed to a subscription always names its funding source: that
@@ -132,7 +133,7 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
               <TooltipContent>{source}</TooltipContent>
             </Tooltip>
           ) : null}
-          <span className='whitespace-nowrap'>{formatLogQuota(quota)}</span>
+          <span className='whitespace-nowrap'>{formatLogQuota(quota, props.money ?? quota)}</span>
         </StatusBadge>
         {showToolSurcharge ? <ToolSurchargeMarker /> : null}
       </div>

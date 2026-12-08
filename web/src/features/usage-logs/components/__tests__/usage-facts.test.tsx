@@ -48,7 +48,8 @@ function makeLog(other: LogOtherData): UsageLog {
     username: 'user',
     token_name: 'token',
     model_name: 'wan2.5-i2v-preview',
-    quota: 5000,
+    quota: 0.01,
+    money: 0.01,
     prompt_tokens: 0,
     completion_tokens: 0,
     use_time: 0,
@@ -215,8 +216,8 @@ test('shows explicitly free cache writes as zero in the tier table', () => {
     table.getByRole('columnheader', { name: 'Cache Write (12h)' })
   ).toBeVisible()
   expect(table.getAllByRole('cell').slice(-2)).toEqual([
-    expect.objectContaining({ textContent: '$0.0000' }),
-    expect.objectContaining({ textContent: '$0.0000' }),
+    expect.objectContaining({ textContent: '$0' }),
+    expect.objectContaining({ textContent: '$0' }),
   ])
   queryClient.clear()
 })

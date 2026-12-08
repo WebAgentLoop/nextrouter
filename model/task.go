@@ -61,6 +61,7 @@ type Task struct {
 	Group         string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
 	ChannelId     int                   `json:"channel_id" gorm:"index"`
 	Quota         decimal.Decimal       `json:"quota" gorm:"type:decimal(24,8);default:0"`
+	Money         decimal.Decimal       `json:"money" gorm:"type:decimal(24,8);default:0"`
 	Action        string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
 	Status        TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
 	FailReason    string                `json:"fail_reason"`
@@ -636,7 +637,24 @@ func (Task *Task) Update() error {
 }
 
 func (t *Task) UpdateQuota() error {
-	return DB.Model(t).Update("quota", t.Quota).Error
+	// 单轨 base money：quota/money 双写同一金额，历史旧行读取时 money 为零回退取 quota。
+	if t.Money.IsZero() && !t.Quota.IsZero() {
+		t.Money = t.Quota
+	} else if t.Quota.IsZero() && !t.Money.IsZero() {
+		t.Quota = t.Money
+	} else if !t.Quota.IsZero() {
+		t.Money = t.Quota
+	}
+	return DB.Model(t).Select("quota", "money").Updates(map[string]any{"quota": t.Quota.String(), "money": t.Money.String()}).Error
+}
+
+func BackfillTaskMoney(t *Task) {
+	if t == nil {
+		return
+	}
+	if t.Money.IsZero() && !t.Quota.IsZero() {
+		t.Money = t.Quota
+	}
 }
 
 func CountPendingAsyncImageTasks(userID int) (int64, error) {

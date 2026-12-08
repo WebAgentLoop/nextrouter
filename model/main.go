@@ -503,6 +503,13 @@ func migrateDB() error {
 			return err
 		}
 	}
+	// Single-track base money: convert legacy quota-unit / USD option values
+	// (gifts, remind threshold, trust bypass, check-in rewards) exactly once.
+	// Runs after AutoMigrate so the options table exists; empty tables only
+	// record the marker. See option_money_migration.go.
+	if err := migrateQuotaOptionsToBaseMoney(); err != nil {
+		return err
+	}
 	return nil
 }
 

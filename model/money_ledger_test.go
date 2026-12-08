@@ -166,7 +166,7 @@ func TestMoneyLedger(t *testing.T) {
 			bootTwice(t)
 			var count int64
 			require.NoError(t, DB.Model(&MoneyLedgerMigration{}).Count(&count).Error)
-			require.Equal(t, int64(len(moneyLedgerDecimalColumns)), count)
+			require.Equal(t, int64(len(moneyLedgerDecimalColumns)+len(optionMoneySpecs)), count)
 		})
 
 		t.Run("legacy ints convert once and stay stable", func(t *testing.T) {
@@ -242,6 +242,43 @@ func TestMoneyLedger(t *testing.T) {
 			err := InitDB()
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "blocked")
+		})
+
+		t.Run("options migrate legacy quota to base money once", func(t *testing.T) {
+			// options 表存量回填：quota units /500000*rate，trust USD*rate，空表仅记录。
+			// rate 快照 7.2（setupBootDB 固定），验证一次转换 + 二次启动不重复缩放。
+			setupBootDB(t, func(db *gorm.DB) {
+				require.NoError(t, db.Exec(`CREATE TABLE options ("key" varchar(255) PRIMARY KEY, value varchar(255))`).Error)
+				require.NoError(t, db.Exec(`INSERT INTO options ("key", value) VALUES
+					('QuotaForNewUser', '714000'),
+					('QuotaForInviter', '143000'),
+					('QuotaForInvitee', '71500'),
+					('QuotaRemindThreshold', '1000'),
+					('quota_setting.trust_quota_usd', '10'),
+					('checkin_setting.min_quota', '1000'),
+					('checkin_setting.max_quota', '10000'),
+					('grok.violation_deduction_amount', '0.05'),
+					('general_setting.billing_rate', '7.2')`).Error)
+			})
+			bootTwice(t)
+			optionValue := func(t *testing.T, key string) string {
+				t.Helper()
+				var v string
+				require.NoError(t, DB.Table("options").Where("key = ?", key).Select("value").Scan(&v).Error)
+				return v
+			}
+			// 714000/500000*7.2=10.2816 等：一次性 base money。
+			require.Equal(t, "10.2816", optionValue(t, "QuotaForNewUser"))
+			require.Equal(t, "2.0592", optionValue(t, "QuotaForInviter"))
+			require.Equal(t, "1.0296", optionValue(t, "QuotaForInvitee"))
+			require.Equal(t, "0.0144", optionValue(t, "QuotaRemindThreshold"))
+			require.Equal(t, "72", optionValue(t, "quota_setting.trust_quota_usd"))
+			require.Equal(t, "0.0144", optionValue(t, "checkin_setting.min_quota"))
+			require.Equal(t, "0.144", optionValue(t, "checkin_setting.max_quota"))
+			require.Equal(t, "0.36", optionValue(t, "grok.violation_deduction_amount"))
+			var count int64
+			require.NoError(t, DB.Model(&MoneyLedgerMigration{}).Where("db_name = ?", "options").Count(&count).Error)
+			require.Equal(t, int64(len(optionMoneySpecs)), count)
 		})
 	})
 

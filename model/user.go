@@ -97,6 +97,13 @@ type User struct {
 	AccessTokenCreatedAt *int64                     `json:"-" gorm:"type:bigint;column:access_token_created_at"`    // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
 	Quota                decimal.Decimal            `json:"quota" gorm:"type:decimal(24,8);default:0"`
 	UsedQuota            decimal.Decimal            `json:"used_quota" gorm:"type:decimal(24,8);default:0;column:used_quota"` // used quota
+	// Money 回填透传（单轨 base money，money 即 quota 金额）：历史旧 units 已迁移，
+	// 运行时 money 为零回退取 quota，前端双参优先 money。gorm:"-:all" 不落库。
+	Money            decimal.Decimal `json:"money" gorm:"-:all"`
+	UsedMoney        decimal.Decimal `json:"used_money" gorm:"-:all"`
+	AffMoney         decimal.Decimal `json:"aff_money" gorm:"-:all"`
+	AffHistoryMoney  decimal.Decimal `json:"aff_history_money" gorm:"-:all"`
+	SubscriptionMoney decimal.Decimal `json:"subscription_money" gorm:"-:all"`
 	RequestCount         int                        `json:"request_count" gorm:"type:int;default:0;"`                         // request number
 	Group                string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
 	AffCode              string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`

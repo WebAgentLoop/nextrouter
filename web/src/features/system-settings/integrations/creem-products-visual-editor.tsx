@@ -211,7 +211,7 @@ export function CreemProductsVisualEditor({
                 header: t('Quota'),
                 cell: (product) => (
                   <span className='font-mono text-sm'>
-                    {formatQuota(product.quota)}
+                    {formatQuota(product.quota, product.quota)}
                   </span>
                 ),
               },
@@ -285,7 +285,7 @@ export function CreemProductsVisualEditor({
                       {t('Quota')}:
                     </span>
                     <span className='font-mono'>
-                      {formatQuota(product.quota)}
+                      {formatQuota(product.quota, product.quota)}
                     </span>
                   </div>
                 </div>

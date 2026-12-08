@@ -116,6 +116,7 @@ export function LogStatCards(props: LogStatCardsProps) {
   const adaptedStats = {
     rpm: stats?.totalCount ?? 0,
     quota: stats?.totalQuota ?? 0,
+    money: stats?.totalMoney ?? stats?.totalQuota ?? 0,
     tpm: stats?.totalTokens ?? 0,
     cacheRead: stats?.totalCacheReadTokens ?? 0,
     cacheCreation: stats?.totalCacheCreationTokens ?? 0,
@@ -127,8 +128,8 @@ export function LogStatCards(props: LogStatCardsProps) {
     const formatted =
       config.key === 'quota'
         ? {
-            displayValue: formatQuota(rawValue),
-            fullValue: formatQuota(rawValue),
+            displayValue: formatQuota(rawValue, adaptedStats.money),
+            fullValue: formatQuota(rawValue, adaptedStats.money),
           }
         : formatStatNumber(rawValue, locale)
 

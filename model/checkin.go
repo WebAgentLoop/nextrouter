@@ -10,21 +10,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// checkinLegacyQuotaPerUnit is the historical quota-units-per-USD scale retained only
-// for the historical migration one-time conversion of legacy check-in rewards
-// (quota units) to base money. New code must use base money directly.
-const checkinLegacyQuotaPerUnit = 500000.0
-
-// checkinMoney converts legacy quota-unit rewards to base money
-// (money = units * BillingRate / legacyQuotaPerUnit, 8dp).
-func checkinMoney(units int) decimal.Decimal {
-	rate := operation_setting.GetBillingRate()
-	if rate <= 0 {
-		rate = 1
-	}
-	return common.MoneyFromDecimal(decimal.NewFromInt(int64(units)).Mul(decimal.NewFromFloat(rate)).Div(decimal.NewFromFloat(checkinLegacyQuotaPerUnit)))
-}
-
 // Checkin 签到记录（本位币单轨）
 type Checkin struct {
 	Id           int             `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -82,12 +67,20 @@ func UserCheckin(userId int) (*Checkin, error) {
 		return nil, common.NewMessage("Already checked in today")
 	}
 
-	// 计算随机额度奖励（遗留单位 -> 本位币）
-	quotaAwardedUnits := setting.MinQuota
-	if setting.MaxQuota > setting.MinQuota {
-		quotaAwardedUnits = setting.MinQuota + rand.Intn(setting.MaxQuota-setting.MinQuota+1)
+	// 计算随机奖励金额（本位币，8dp）
+	minReward := setting.MinQuota
+	maxReward := setting.MaxQuota
+	if maxReward < minReward {
+		maxReward = minReward
 	}
-	moneyAwarded := checkinMoney(quotaAwardedUnits)
+	var moneyAwarded decimal.Decimal
+	if maxReward <= 0 {
+		moneyAwarded = decimal.Zero
+	} else if maxReward == minReward {
+		moneyAwarded = common.MoneyFromFloat(minReward)
+	} else {
+		moneyAwarded = common.MoneyFromFloat(minReward + rand.Float64()*(maxReward-minReward))
+	}
 
 	today := time.Now().Format("2006-01-02")
 	checkin := &Checkin{

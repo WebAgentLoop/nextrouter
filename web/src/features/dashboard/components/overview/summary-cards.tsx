@@ -69,7 +69,7 @@ function buildSummarySparklines(
       end,
       SUMMARY_SPARKLINE_BUCKETS
     )
-    usage[index] += Number(item.quota) || 0
+    usage[index] += Number(item.money ?? item.quota) || 0
     requests[index] += Number(item.count) || 0
   }
 
@@ -204,17 +204,19 @@ export function SummaryCards() {
   const recentUsage = useMemo(
     () =>
       (usageTrendQuery.data?.data ?? []).reduce(
-        (total, item) => total + (Number(item.quota) || 0),
+        (total, item) => total + (Number(item.money ?? item.quota) || 0),
         0
       ),
     [usageTrendQuery.data?.data]
   )
 
+  const recentMoney = recentUsage
+
   const healthLevel = getHealthLevel(remainQuota, recentUsage)
   const healthCfg = HEALTH_CONFIG[healthLevel]
   const runwayDays = getRunwayDays(remainQuota, recentUsage)
 
-  const todayUsageDisplay = formatQuota(recentUsage)
+  const todayUsageDisplay = formatQuota(recentUsage, recentMoney)
   let runwayDisplay: string
   if (runwayDays !== null) {
     if (runwayDays < 1) {
@@ -317,7 +319,7 @@ export function SummaryCards() {
                   <span className='truncate'>{t('Last 24h usage')}</span>
                 </div>
                 <div className='text-foreground mt-1.5 truncate text-xs font-semibold tabular-nums'>
-                  {formatQuota(recentUsage)}
+                  {formatQuota(recentUsage, recentMoney)}
                 </div>
               </div>
               <div className='bg-background/60 rounded-lg px-2.5 py-2'>

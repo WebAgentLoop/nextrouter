@@ -29,6 +29,8 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
+import { getCurrencyLabel } from '@/lib/currency'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { REDEMPTION_FILTER_EXPIRED, REDEMPTION_STATUSES } from '../constants'
 import { isRedemptionExpired, isTimestampExpired } from '../lib'
@@ -37,6 +39,8 @@ import { DataTableRowActions } from './data-table-row-actions'
 
 export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
   const { t } = useTranslation()
+  useSystemConfigStore((state) => state.config.currency)
+  const currencyLabel = getCurrencyLabel()
   return [
     {
       id: 'select',
@@ -156,7 +160,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     },
     {
       accessorKey: 'quota',
-      header: t('Quota'),
+      header: t('Amount ({{currency}})', { currency: currencyLabel }),
       cell: ({ row }) => {
         const quota = row.getValue('quota') as number
         return (

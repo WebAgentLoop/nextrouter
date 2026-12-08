@@ -45,6 +45,7 @@ func RequestWaffoPancakeAmount(c *gin.Context) {
 	}
 
 	payMoney := getWaffoPancakePayMoney(req.Amount, group)
+	// Fiat threshold: payMoney is the gateway charge (fiat), not base money.
 	if payMoney <= 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -54,7 +55,11 @@ func RequestWaffoPancakeAmount(c *gin.Context) {
 }
 
 func getWaffoPancakePayMoney(amount int64, group string) float64 {
-	// Base-currency direct pricing: pay = display * unit price * ratio * discount (8dp).
+	// Fiat pricing: pay = display * unit price * ratio * discount (8dp storage).
+	// WaffoPancakeUnitPrice is fiat/display (NOT base money, NOT BillingRate);
+	// gateway scales differ, do not mix them. The result is the fiat actually
+	// charged (stored in TopUp.Money); settlement credits base money as
+	// Amount * frozen BillingRate snapshot.
 	// Single-track: display is USD, no quota-unit bridge.
 	dAmount := decimal.NewFromInt(amount)
 
@@ -80,6 +85,7 @@ func getWaffoPancakePayMoney(amount int64, group string) float64 {
 }
 
 func normalizeWaffoPancakeTopUpAmount(amount int64) int64 {
+	// Legacy name: Amount here is the display-unit count; keep the name.
 	return amount
 }
 
@@ -364,12 +370,16 @@ func RequestWaffoPancakePay(c *gin.Context) {
 	}
 
 	payMoney := getWaffoPancakePayMoney(req.Amount, group)
+	// Fiat threshold: payMoney is the gateway charge (fiat), not base money.
 	if payMoney < 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
 	}
 
 	tradeNo := fmt.Sprintf("WAFFO_PANCAKE-%d-%d-%s", id, time.Now().UnixMilli(), randstr.String(6))
+	// TopUp row: Amount = display count, Money = fiat charge (Pancake path).
+	// Differs from Stripe where Money stores credited base money. Settlement
+	// credits Amount * frozen BillingRate snapshot.
 	topUp := &model.TopUp{
 		UserId:          id,
 		Amount:          decimal.NewFromInt(normalizeWaffoPancakeTopUpAmount(req.Amount)),

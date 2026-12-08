@@ -201,7 +201,7 @@ test('successful batch creation opens export with returned codes and the configu
   fireEvent.change(within(createDialog).getByLabelText('Quantity'), {
     target: { value: '2' },
   })
-  fireEvent.change(within(createDialog).getByLabelText('Quota (CNY)'), {
+  fireEvent.change(within(createDialog).getByLabelText('Quota (¥)'), {
     target: { value: '2000' },
   })
   await user.click(

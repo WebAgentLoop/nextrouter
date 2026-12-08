@@ -84,11 +84,16 @@ func formatWaffoAmount(amount float64, currency string) string {
 	return fmt.Sprintf("%.2f", amount)
 }
 
-// getWaffoPayMoney converts the user-facing amount to base money for Waffo payment.
-// Base-currency direct pricing: pay = display * WaffoUnitPrice * topupGroupRatio * discount (8dp).
-// Waffo only accepts USD, single-track ledger, no quota-unit bridge.
+// getWaffoPayMoney converts the user-facing display amount to the fiat charge
+// for Waffo payment. Fiat pricing: pay = display * WaffoUnitPrice *
+// topupGroupRatio * discount (8dp for storage). WaffoUnitPrice is
+// fiat/display (NOT base money, NOT BillingRate); gateway scales differ,
+// do not mix them. Waffo only accepts USD, single-track ledger,
+// no quota-unit bridge.
 func getWaffoPayMoney(amount float64, group string) float64 {
-	// Base-currency direct pricing: pay = display * unit price * ratio * discount (8dp).
+	// Fiat pricing: pay = display * unit price * ratio * discount. The result
+	// is the fiat actually charged (stored in TopUp.Money); settlement credits
+	// base money as Amount * frozen BillingRate snapshot.
 	originalAmount := amount
 	topupGroupRatio := common.GetTopupGroupRatio(group)
 	if topupGroupRatio == 0 {
@@ -143,6 +148,7 @@ func RequestWaffoAmount(c *gin.Context) {
 	}
 
 	payMoney := getWaffoPayMoney(float64(req.Amount), group)
+	// Fiat threshold: payMoney is the gateway charge (fiat), not base money.
 	if payMoney <= 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -213,6 +219,7 @@ func RequestWaffoPay(c *gin.Context) {
 
 	group, _ := model.GetUserGroup(id, true)
 	payMoney := getWaffoPayMoney(float64(req.Amount), group)
+	// Fiat threshold: payMoney is the gateway charge (fiat), not base money.
 	if payMoney < 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -223,10 +230,14 @@ func RequestWaffoPay(c *gin.Context) {
 	paymentRequestId := merchantOrderId
 
 	// Token 模式下归一化 Amount（存等价美元数量）
-	// Single-track: Amount is display USD.
+	// Single-track: Amount is display USD (display-unit count); Money below is
+	// the fiat actually charged. Settlement credits Amount * frozen BillingRate
+	// snapshot (see creditedTopUpMoney), never the live rate.
 	amount := req.Amount
 
 	// 创建本地订单
+	// TopUp row: Amount = display count, Money = fiat charge (Waffo path).
+	// Differs from Stripe where Money stores credited base money.
 	topUp := &model.TopUp{
 		UserId:          id,
 		Amount:          decimal.NewFromInt(amount),

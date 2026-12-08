@@ -247,6 +247,8 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 			other.SetPublic("subscription_consumed", consumed.String())
 		}
 		// Wallet quota is not deducted when billed from subscription.
+		// Historical key name retained for frontend compatibility (means wallet
+		// money not deducted); do not rename here, frontend sync is a separate task.
 		other.SetPublic("wallet_quota_deducted", 0)
 	}
 }
@@ -393,9 +395,8 @@ func InjectTieredBillingInfo(other *model.LogOther, relayInfo *relaycommon.Relay
 			other.SetPublic("fixed_price", *snap.EstimatedFixedPrice)
 		}
 	}
-	// Phase 2 dual-track money detail (parallel to quota; existing ratio
-	// detail above is preserved). money is the after-group base-currency
-	// amount the settlement quota is bridged from.
+	// Single-track base-money detail: money is the after-group base-currency
+	// amount actually settled. Existing ratio detail above is preserved.
 	rate := snap.BillingRate
 	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
 		rate = 1

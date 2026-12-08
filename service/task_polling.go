@@ -124,6 +124,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			// 旧系统任务明确不退款，随终态 CAS 一并清掉 quota，
 			// 避免留下可再次退款的计费状态。
 			task.Quota = decimal.Zero
+			task.Money = decimal.Zero
 		} else {
 			task.FailReason = reason
 		}

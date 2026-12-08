@@ -64,6 +64,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import { getCurrencyLabel } from '@/lib/currency'
+import { getEditableQuotaStep } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -374,7 +375,7 @@ export function SubscriptionsMutateDrawer({
                           {...field}
                           type='number'
                           min={0}
-                          step={0.01}
+                          step={getEditableQuotaStep()}
                           placeholder={t('Enter quota in {{currency}}', {
                             currency: currencyLabel,
                           })}

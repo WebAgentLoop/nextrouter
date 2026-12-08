@@ -44,11 +44,11 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
 
   return (
     <QuotaDetailsPopover
-      title={`${t('Quota')} (${quotaUnit})`}
+      title={t('Balance ({{currency}})', { currency: quotaUnit })}
       triggerLabel={
         hasQuota
           ? `${t('Available Balance')} ${formattedRemaining}; ${t('Used amount')} ${formattedUsed}`
-          : t('No Quota')
+          : t('No Balance')
       }
       details={[
         { label: t('Available Balance'), value: formattedRemaining },
@@ -75,7 +75,7 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
         </span>
       ) : (
         <StatusBadge
-          label={t('No Quota')}
+          label={t('No Balance')}
           variant='neutral'
           copyable={false}
           className='-ml-1.5 font-normal'

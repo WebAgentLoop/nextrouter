@@ -82,14 +82,16 @@ function unorderedUsage(start: string, interval: number): QuotaDataItem[] {
     created_at: first + i * interval,
     model_name: 'model-a',
     username: 'alice',
-    quota: (i + 1) * 500000,
+    quota: i + 1,
+    money: i + 1,
     count: i + 1,
   }))
   // Same hour, or a second hourly record within the same day/week label.
   const duplicate = {
     ...rows[0],
     created_at: first + (interval === 3600 ? 0 : 3600),
-    quota: 5000000,
+    quota: 10,
+    money: 10,
     count: 10,
   }
   return [
@@ -117,7 +119,7 @@ describe.each(cases)('dashboard $granularity chart chronology', (scenario) => {
       expect(values.map((row) => row.Time)).toEqual(scenario.labels)
       expect(
         values.map((row) =>
-          key === 'spec_model_line' ? row.Count : row.rawQuota / 500000
+          key === 'spec_model_line' ? row.Count : row.rawQuota
         )
       ).toEqual([11, 2, 3, 4, 5, 6, 7, 8])
     }
@@ -132,7 +134,7 @@ describe.each(cases)('dashboard $granularity chart chronology', (scenario) => {
       result.spec_user_trend.data[0].values
 
     expect(values.map((row) => row.Time)).toEqual(scenario.labels)
-    expect(values.map((row) => row.rawQuota / 500000)).toEqual([
+    expect(values.map((row) => row.rawQuota)).toEqual([
       11, 2, 3, 4, 5, 6, 7, 8,
     ])
     expect(data).toEqual(original)
@@ -148,7 +150,7 @@ describe.each(cases)('dashboard $granularity chart chronology', (scenario) => {
       expect(values.map((row) => row.Time)).toEqual(scenario.labels.slice(1))
       expect(
         values.map((row) =>
-          key === 'spec_model_line' ? row.Count : row.rawQuota / 500000
+          key === 'spec_model_line' ? row.Count : row.rawQuota
         )
       ).toEqual([0, 0, 0, 0, 0, 0, 8])
     }

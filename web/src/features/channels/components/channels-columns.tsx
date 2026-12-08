@@ -354,6 +354,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const isTagRow = isTagAggregateRow(channel)
   const balance = channel.balance || 0
   const usedQuota = channel.used_quota || 0
+  const usedMoney = channel.used_money ?? usedQuota
   const balanceQueryable = useChannelBalanceQueryable(channel)
   const detail = channel.balance_detail
   const usedPercent = getChannelBalanceUsedPercent(detail?.windows)
@@ -385,7 +386,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       digitsSmall: 4,
       abbreviate: true,
       showSymbol: layout !== 'card',
-    })
+    }, usedMoney)
   )
   const usedDisplay =
     usedFull.length > MAX_INLINE_BALANCE_CHARS
@@ -394,7 +395,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
             compact: true,
             locale,
             showSymbol: layout !== 'card',
-          })
+          }, usedMoney)
         )
       : usedFull
   let remainingFull = withSuffix(

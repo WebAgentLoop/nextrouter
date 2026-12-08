@@ -35,9 +35,11 @@ const QUOTA_OPERATIONS: Record<string, { label: string; named: string }> = {
   },
 }
 
-function quotaText(value: unknown, t: Translate): string {
+function quotaText(value: unknown, money: unknown, t: Translate): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return formatLogQuota(value)
+    const moneyValue =
+      typeof money === 'number' && Number.isFinite(money) ? money : value
+    return formatLogQuota(value, moneyValue)
   }
   if (typeof value === 'string' && value.trim()) return value
   return t('Not recorded')
@@ -77,7 +79,9 @@ export function buildQuotaAuditOperation(
   if (requested === undefined && success && action === 'user.quota_override') {
     requested = params.to
   }
-  const amount = quotaText(requested, t)
+  const requestedMoney =
+    params.requested_quota_money ?? params.quota_money ?? params.to_money
+  const amount = quotaText(requested, requestedMoney, t)
   let description = t('Requested quota: {{quota}}', { quota: amount })
   const fields: { label: string; value: string; copyable?: boolean }[] = [
     { label: t('Target username'), value: name || t('Not recorded') },
@@ -91,8 +95,8 @@ export function buildQuotaAuditOperation(
     { label: t('Requested quota'), value: amount },
   ]
   if (success) {
-    const before = quotaText(params.from, t)
-    const after = quotaText(params.to, t)
+    const before = quotaText(params.from, params.from_money, t)
+    const after = quotaText(params.to, params.to_money, t)
     const unchanged =
       params.from !== undefined &&
       params.from !== null &&

@@ -66,6 +66,7 @@ import { RelatedPolicyLink } from '@/features/system-settings/request-policies/r
 import { useStatus } from '@/hooks/use-status'
 import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyLabel } from '@/lib/currency'
+import { getEditableQuotaStep } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
@@ -363,8 +364,8 @@ export function ApiKeysMutateDrawer({
 
   const currencyLabel = getCurrencyLabel()
   // Phase 4b: base money only, no TOKENS mode.
-  const quotaLabel = t('Quota ({{currency}})', { currency: currencyLabel })
-  const quotaPlaceholder = t('Enter quota in {{currency}}', {
+  const quotaLabel = t('Balance ({{currency}})', { currency: currencyLabel })
+  const quotaPlaceholder = t('Enter balance in {{currency}}', {
     currency: currencyLabel,
   })
   const autoGroupsMode = form.watch('auto_groups_mode')
@@ -606,8 +607,8 @@ export function ApiKeysMutateDrawer({
 
             <SideDrawerSection>
               <SideDrawerSectionHeader
-                title={t('Quota Settings')}
-                description={t('Set quota amount and limits')}
+                title={t('Balance Settings')}
+                description={t('Set balance amount and limits')}
                 icon={<WalletCards className='size-4' />}
                 iconTone='success'
               />
@@ -622,7 +623,7 @@ export function ApiKeysMutateDrawer({
                         <Input
                           {...field}
                           type='number'
-                          step={0.01}
+                          step={getEditableQuotaStep()}
                           placeholder={quotaPlaceholder}
                           onChange={(e) =>
                             field.onChange(
@@ -632,7 +633,7 @@ export function ApiKeysMutateDrawer({
                         />
                       </FormControl>
                       <FormDescription>
-                        {t('Enter the quota amount in {{currency}}', {
+                        {t('Enter the balance amount in {{currency}}', {
                           currency: currencyLabel,
                         })}
                       </FormDescription>
@@ -649,10 +650,10 @@ export function ApiKeysMutateDrawer({
                   <FormItem className={sideDrawerSwitchItemClassName()}>
                     <div className='flex flex-col gap-0.5'>
                       <FormLabel className='text-sm'>
-                        {t('Unlimited Quota')}
+                        {t('Unlimited Balance')}
                       </FormLabel>
                       <FormDescription className='text-xs'>
-                        {t('Enable unlimited quota for this API key')}
+                        {t('Enable unlimited balance for this API key')}
                       </FormDescription>
                     </div>
                     <FormControl>
@@ -753,11 +754,11 @@ export function ApiKeysMutateDrawer({
                         <FormItem className={sideDrawerSwitchItemClassName()}>
                           <div className='flex flex-col gap-0.5'>
                             <FormLabel className='text-sm'>
-                              {t('Allow querying user quota')}
+                              {t('Allow querying user balance')}
                             </FormLabel>
                             <FormDescription className='text-xs'>
                               {t(
-                                "When enabled, this API key can be used to check your account's remaining and used quota."
+                                "When enabled, this API key can be used to check your account's remaining and used balance."
                               )}
                             </FormDescription>
                           </div>

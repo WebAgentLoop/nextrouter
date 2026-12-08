@@ -1722,7 +1722,7 @@ export function PaymentSettingsSection({
                             name={field.name}
                             onBlur={field.onBlur}
                             textareaRef={field.ref}
-                            placeholder='[{"name":"Basic","productId":"prod_xxx","price":10,"quota":500000,"currency":"USD"}]'
+                            placeholder='[{"name":"Basic","productId":"prod_xxx","price":10,"quota":10,"currency":"USD"}]'
                             heightClassName='h-40 min-h-40 max-h-40'
                             aria-invalid={Boolean(
                               form.formState.errors.CreemProducts

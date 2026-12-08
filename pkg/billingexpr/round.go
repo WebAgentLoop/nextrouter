@@ -8,6 +8,7 @@ import (
 // QuotaRound converts a float64 quota value to int using half-away-from-zero
 // rounding with int32 saturation. Retained for historical test compatibility.
 // New ledger code uses base money (decimal, 8dp) and must not use this.
+// Production code has no callers; do not add new callers.
 func QuotaRound(f float64) int {
 	quota, _ := QuotaRoundStrict(f)
 	return quota

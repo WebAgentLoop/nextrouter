@@ -35,7 +35,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { formatQuota } from '@/lib/format'
+import { formatMoneyDirect, getCurrencyLabel } from '@/lib/currency'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
@@ -75,8 +75,8 @@ const quotaSchema = z.object({
 type QuotaFormValues = z.infer<typeof quotaSchema>
 type QuotaInputValue = number | ''
 
-function formatQuotaInputValue(value: QuotaInputValue): string {
-  return formatQuota(value === '' ? 0 : value)
+function formatBalanceInputValue(value: QuotaInputValue): string {
+  return formatMoneyDirect(value === '' ? 0 : value)
 }
 
 type QuotaSettingsSectionProps = {
@@ -116,7 +116,7 @@ export function QuotaSettingsSection({
     })
 
   return (
-    <SettingsSection title={t('Quota Settings')}>
+    <SettingsSection title={t('Balance Settings')}>
       <FormNavigationGuard when={isDirty} />
 
       {!complianceConfirmed ? (
@@ -142,10 +142,16 @@ export function QuotaSettingsSection({
               name='QuotaForNewUser'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('New User Quota')}</FormLabel>
+                  <FormLabel>
+                    {t('New User Balance ({{currency}})', {
+                      currency: getCurrencyLabel(),
+                    })}
+                  </FormLabel>
                   <FormControl>
                     <Input
                       type='number'
+                      min={0}
+                      step='0.00000001'
                       value={field.value ?? ''}
                       onChange={handleNumberChange(field.onChange)}
                       name={field.name}
@@ -155,9 +161,9 @@ export function QuotaSettingsSection({
                   </FormControl>
                   <FormDescription>
                     {t(
-                      'Initial quota given to new users ({{formattedQuota}})',
+                      'Initial balance for new users ({{formattedBalance}})',
                       {
-                        formattedQuota: formatQuotaInputValue(field.value),
+                        formattedBalance: formatBalanceInputValue(field.value),
                       }
                     )}
                   </FormDescription>
@@ -172,13 +178,15 @@ export function QuotaSettingsSection({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>
-                    {t('Wallet pre-consume bypass threshold (USD)')}
+                    {t('Wallet pre-consume bypass threshold ({{currency}})', {
+                      currency: getCurrencyLabel(),
+                    })}
                   </FormLabel>
                   <FormControl>
                     <Input
                       type='number'
                       min={0}
-                      step='any'
+                      step='0.00000001'
                       value={field.value ?? ''}
                       onChange={field.onChange}
                       name={field.name}
@@ -188,7 +196,7 @@ export function QuotaSettingsSection({
                   </FormControl>
                   <FormDescription>
                     {t(
-                      'Skip pre-consumption when the wallet balance and limited API key balance both exceed this amount. Set to 0 to always pre-consume. Subscriptions and asynchronous tasks always reserve quota.'
+                      'Skip pre-consumption when the wallet balance and limited API key balance both exceed this amount (base currency). Set to 0 to always pre-consume. Subscriptions and asynchronous tasks always reserve balance.'
                     )}
                   </FormDescription>
                   <FormMessage />
@@ -229,10 +237,16 @@ export function QuotaSettingsSection({
               name='QuotaForInviter'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Inviter Reward')}</FormLabel>
+                  <FormLabel>
+                    {t('Inviter Reward ({{currency}})', {
+                      currency: getCurrencyLabel(),
+                    })}
+                  </FormLabel>
                   <FormControl>
                     <Input
                       type='number'
+                      min={0}
+                      step='0.00000001'
                       value={field.value ?? ''}
                       onChange={handleNumberChange(field.onChange)}
                       name={field.name}
@@ -242,9 +256,9 @@ export function QuotaSettingsSection({
                   </FormControl>
                   <FormDescription>
                     {t(
-                      'Quota given to users who invite others ({{formattedQuota}})',
+                      'Balance for users who invite others ({{formattedBalance}})',
                       {
-                        formattedQuota: formatQuotaInputValue(field.value),
+                        formattedBalance: formatBalanceInputValue(field.value),
                       }
                     )}
                   </FormDescription>
@@ -258,10 +272,16 @@ export function QuotaSettingsSection({
               name='QuotaForInvitee'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Invitee Reward')}</FormLabel>
+                  <FormLabel>
+                    {t('Invitee Reward ({{currency}})', {
+                      currency: getCurrencyLabel(),
+                    })}
+                  </FormLabel>
                   <FormControl>
                     <Input
                       type='number'
+                      min={0}
+                      step='0.00000001'
                       value={field.value ?? ''}
                       onChange={handleNumberChange(field.onChange)}
                       name={field.name}
@@ -270,8 +290,8 @@ export function QuotaSettingsSection({
                     />
                   </FormControl>
                   <FormDescription>
-                    {t('Quota given to invited users ({{formattedQuota}})', {
-                      formattedQuota: formatQuotaInputValue(field.value),
+                    {t('Balance for invited users ({{formattedBalance}})', {
+                      formattedBalance: formatBalanceInputValue(field.value),
                     })}
                   </FormDescription>
                   <FormMessage />
@@ -289,7 +309,7 @@ export function QuotaSettingsSection({
                       <FormLabel>{t('Pre-Consume for Free Models')}</FormLabel>
                       <FormDescription>
                         {t(
-                          'When enabled, zero-cost models also pre-consume quota before final settlement.'
+                          'When enabled, zero-cost models also pre-consume balance before final settlement.'
                         )}
                       </FormDescription>
                     </SettingsSwitchContent>
@@ -318,7 +338,7 @@ export function QuotaSettingsSection({
                     />
                   </FormControl>
                   <FormDescription>
-                    {t('External link for users to purchase quota')}
+                    {t('External link for users to purchase balance')}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>

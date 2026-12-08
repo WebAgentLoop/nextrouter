@@ -66,6 +66,10 @@ type Log struct {
 	TokenName         string          `json:"token_name" gorm:"index;default:''"`
 	ModelName         string          `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
 	Quota             decimal.Decimal `json:"quota" gorm:"type:decimal(24,8);default:0"`
+	// Money 与 Quota 同为 base money decimal(24,8)，新写直接双写同一金额；
+	// 历史旧 units 已由迁移转换，查询与导出时 Money 为零回退取 Quota。
+	// 三库兼容：decimal(24,8) MySQL/PG/SQLite 均可 AutoMigrate；本次仅跑 SQLite 单测，需补跑 MySQL/PG。
+	Money             decimal.Decimal `json:"money" gorm:"type:decimal(24,8);default:0"`
 	PromptTokens      int             `json:"prompt_tokens" gorm:"default:0"`
 	CompletionTokens  int             `json:"completion_tokens" gorm:"default:0"`
 	UseTime           int             `json:"use_time" gorm:"default:0"`
@@ -110,6 +114,17 @@ func clickHouseLogOrder(prefix string) string {
 func assignDisplayLogIds(logs []*Log, startIdx int) {
 	for i := range logs {
 		logs[i].Id = startIdx + i + 1
+	}
+}
+
+func backfillLogMoney(logs []*Log) {
+	for _, log := range logs {
+		if log == nil {
+			continue
+		}
+		if log.Money.IsZero() && !log.Quota.IsZero() {
+			log.Money = log.Quota
+		}
 	}
 }
 
@@ -302,6 +317,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 		TokenName:        tokenName,
 		ModelName:        modelName,
 		Quota:            decimal.Zero,
+		Money:            decimal.Zero,
 		ChannelId:        channelId,
 		TokenId:          tokenId,
 		UseTime:          useTimeSeconds,
@@ -371,6 +387,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		TokenName:        params.TokenName,
 		ModelName:        params.ModelName,
 		Quota:            params.Quota,
+		Money:            params.Quota,
 		ChannelId:        params.ChannelId,
 		TokenId:          params.TokenId,
 		UseTime:          params.UseTimeSeconds,
@@ -450,6 +467,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		TokenName: tokenName,
 		ModelName: params.ModelName,
 		Quota:     params.Quota,
+		Money:     params.Quota,
 		ChannelId: params.ChannelId,
 		TokenId:   params.TokenId,
 		Group:     params.Group,
@@ -545,6 +563,7 @@ func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int
 	if err != nil {
 		return nil, 0, err
 	}
+	backfillLogMoney(logs)
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		assignDisplayLogIds(logs, startIdx)
 	}
@@ -614,6 +633,7 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 		return nil, 0, common.NewMessage("Failed to query logs")
 	}
 
+	backfillLogMoney(logs)
 	formatUserLogs(logs, startIdx)
 	return logs, total, err
 }
@@ -632,6 +652,7 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 	}
 	channelNames := make(map[int]string)
 	return streamLogs(tx, "logs.created_at desc, logs.id desc", func(log *Log) error {
+		backfillLogMoney([]*Log{log})
 		if log.ChannelId != 0 {
 			name, ok := channelNames[log.ChannelId]
 			if !ok {
@@ -658,6 +679,7 @@ func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*
 	return streamLogs(tx, "logs.id desc", func(log *Log) error {
 		count++
 		log.Id = count
+		backfillLogMoney([]*Log{log})
 		log.ChannelName = ""
 		log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
 		return fn(log)
@@ -687,12 +709,14 @@ func streamLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
 
 type Stat struct {
 	Quota decimal.Decimal `json:"quota"`
+	// Money 与 Quota 同为 base money：新统计双写，历史回填取 Quota。
+	Money decimal.Decimal `json:"money"`
 	Rpm   int             `json:"rpm"`
 	Tpm   int             `json:"tpm"`
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
+	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota, COALESCE(sum(money), 0) money")
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
@@ -738,6 +762,9 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if err := tx.Scan(&stat).Error; err != nil {
 		common.SysError(common.LogText("failed to query log stat: %s", err.Error()))
 		return stat, common.NewMessage("Failed to query statistics")
+	}
+	if stat.Money.IsZero() && !stat.Quota.IsZero() {
+		stat.Money = stat.Quota
 	}
 	var rateStat struct {
 		Rpm int

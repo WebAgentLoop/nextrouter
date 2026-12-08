@@ -45,6 +45,9 @@ type Channel struct {
 	Models             string          `json:"models"`
 	Group              string          `json:"group" gorm:"type:varchar(64);default:'default'"`
 	UsedQuota          decimal.Decimal `json:"used_quota" gorm:"type:decimal(24,8);default:0"`
+	// UsedMoney 与 UsedQuota 同为 base money decimal(24,8)，新写双写；历史回填取 UsedQuota。
+	// 三库兼容注释同 QuotaData，本次仅跑 SQLite 单测，需补跑 MySQL/PG。
+	UsedMoney          decimal.Decimal `json:"used_money" gorm:"type:decimal(24,8);default:0"`
 	ModelMapping       *string         `json:"model_mapping" gorm:"type:text"`
 	//MaxInputTokens     *int    `json:"max_input_tokens" gorm:"default:0"`
 	StatusCodeMapping *string `json:"status_code_mapping" gorm:"type:varchar(1024);default:''"`
@@ -424,6 +427,14 @@ func UpdateChannelOtherInfo(channelID int, update func(channel *Channel) (map[st
 	return false, ErrChannelOtherInfoBusy
 }
 
+// backfillChannelsUsedMoney 回填历史渠道用量的 money 显示：单轨下 money 即 used_quota。
+// 新写入已双写；历史已入库旧行 used_money 为零时运行时回退，避免前端启发式。
+func backfillChannelsUsedMoney(channels []*Channel) {
+	for _, ch := range channels {
+		BackfillChannelUsedMoney(ch)
+	}
+}
+
 func GetAllChannels(startIdx int, num int, selectAll bool, idSort bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
 	var channels []*Channel
 	var err error
@@ -433,6 +444,7 @@ func GetAllChannels(startIdx int, num int, selectAll bool, idSort bool, sortOpti
 	} else {
 		err = order.Apply(DB).Limit(num).Offset(startIdx).Omit("key").Find(&channels).Error
 	}
+	backfillChannelsUsedMoney(channels)
 	return channels, err
 }
 
@@ -444,6 +456,7 @@ func GetChannelsByTag(tag string, idSort bool, selectAll bool, sortOptions ...Ch
 		query = query.Omit("key")
 	}
 	err := query.Find(&channels).Error
+	backfillChannelsUsedMoney(channels)
 	return channels, err
 }
 
@@ -477,6 +490,7 @@ func SearchChannels(keyword string, group string, model string, idSort bool, sor
 	if err != nil {
 		return nil, err
 	}
+	backfillChannelsUsedMoney(channels)
 	return channels, nil
 }
 
@@ -500,6 +514,7 @@ func GetChannelById(id int, selectAll bool) (*Channel, error) {
 	if err != nil {
 		return nil, err
 	}
+	backfillChannelsUsedMoney([]*Channel{channel})
 	return channel, nil
 }
 
@@ -1079,9 +1094,22 @@ func UpdateChannelUsedQuota(id int, quota decimal.Decimal) {
 }
 
 func updateChannelUsedQuota(id int, quota decimal.Decimal) {
-	err := DB.Model(&Channel{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", quota.String())).Error
+	err := DB.Model(&Channel{}).Where("id = ?", id).Updates(map[string]any{
+		"used_quota":  gorm.Expr("used_quota + ?", quota.String()),
+		"used_money":  gorm.Expr("used_money + ?", quota.String()),
+	}).Error
 	if err != nil {
 		common.SysLog(common.LogText("failed to update channel used quota: channel_id=%d, delta_quota=%s, error=%v", id, quota.String(), err))
+	}
+}
+
+// BackfillChannelUsedMoney 回填历史渠道用量的 money 显示：单轨下 money 即 used_quota。
+func BackfillChannelUsedMoney(ch *Channel) {
+	if ch == nil {
+		return
+	}
+	if ch.UsedMoney.IsZero() && !ch.UsedQuota.IsZero() {
+		ch.UsedMoney = ch.UsedQuota
 	}
 }
 
@@ -1281,6 +1309,7 @@ func (channel *Channel) GetHeaderOverride() map[string]any {
 func GetChannelsByIds(ids []int) ([]*Channel, error) {
 	var channels []*Channel
 	err := DB.Where("id in (?)", ids).Find(&channels).Error
+	backfillChannelsUsedMoney(channels)
 	return channels, err
 }
 
@@ -1348,6 +1377,7 @@ func GetChannelsByType(startIdx int, num int, idSort bool, channelType int) ([]*
 		order = "id desc"
 	}
 	err := DB.Where("type = ?", channelType).Order(order).Limit(num).Offset(startIdx).Omit("key").Find(&channels).Error
+	backfillChannelsUsedMoney(channels)
 	return channels, err
 }
 

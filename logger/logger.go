@@ -135,11 +135,17 @@ func LogMoney(money decimal.Decimal) string {
 
 // LogQuota is retained as a money-only alias for callers that log ledger
 // balances; legacy quota/TOKENS/CNY branches are deleted.
+//
+// Deprecated: new code MUST use LogMoney and MUST NOT use the Quota name;
+// this alias exists only for existing callers.
 func LogQuota(money decimal.Decimal) string {
 	return LogMoney(money)
 }
 
 // FormatQuota is retained as a money-only alias; legacy branches deleted.
+//
+// Deprecated: new code MUST use FormatMoney and MUST NOT use the Quota name;
+// this alias exists only for existing callers.
 func FormatQuota(money decimal.Decimal) string {
 	return FormatMoney(money)
 }
