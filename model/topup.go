@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"maps"
+	"math"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -20,9 +21,19 @@ type TopUp struct {
 	TradeNo         string          `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string          `json:"payment_method" gorm:"type:varchar(50)"`
 	PaymentProvider string          `json:"payment_provider" gorm:"type:varchar(50);default:''"`
-	CreateTime      int64           `json:"create_time"`
-	CompleteTime    int64           `json:"complete_time"`
-	Status          string          `json:"status"`
+	// BillingRate freezes the USD -> base multiplier in effect at order
+	// creation (operation_setting.GetBillingRate). Webhook settlement must use
+	// this snapshot, never the live rate, so a rate change between checkout
+	// and callback cannot alter the credited amount. 0 marks legacy rows
+	// created before the column existed; settlement falls back to the live
+	// rate for those. The column is added by the existing AutoMigrate(&TopUp{})
+	// in model/main.go, so fresh and old databases converge without a
+	// dedicated migration. It stays out of JSON (json:"-") to keep the
+	// Amount/Money response shape unchanged.
+	BillingRate  float64 `json:"-" gorm:"not null;default:0"`
+	CreateTime   int64   `json:"create_time"`
+	CompleteTime int64   `json:"complete_time"`
+	Status       string  `json:"status"`
 }
 
 const (
@@ -68,12 +79,60 @@ func topUpBillingRate() float64 {
 // baseMoneyFromDisplayAmount converts a USD display amount to exact 8dp base
 // money (money = display * BillingRate), preferring the money_math helper and
 // falling back to the identical Round(8) only when the value exceeds the
-// ledger bound.
+// ledger bound. Callers validate the result with MoneyFromDecimalStrict, so a
+// saturated fallback still fails fast instead of crediting MaxMoney.
+// NOTE: this helper reads the live rate and is only correct at order-creation
+// time. Settlement must use baseMoneyFromDisplayAmountWithRate with the
+// frozen TopUp.BillingRate snapshot (see snapshotRateOrCurrent).
 func baseMoneyFromDisplayAmount(display decimal.Decimal) decimal.Decimal {
 	if money, clamp := common.MoneyFromDecimalChecked(display.Mul(decimal.NewFromFloat(topUpBillingRate()))); clamp == nil {
 		return money
 	}
 	return display.Mul(decimal.NewFromFloat(topUpBillingRate())).Round(int32(common.MaxMoneyDecimals))
+}
+
+// baseMoneyFromDisplayAmountWithRate is the snapshot variant of
+// baseMoneyFromDisplayAmount: display * explicit rate, half-away 8dp via
+// common.MoneyFromDecimalChecked. A non-nil clamp means the product left the
+// ledger and must fail fast at the caller (never credit a saturated value).
+func baseMoneyFromDisplayAmountWithRate(display decimal.Decimal, rate float64) (decimal.Decimal, *common.MoneyClamp) {
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
+		rate = 1
+	}
+	return common.MoneyFromDecimalChecked(display.Mul(decimal.NewFromFloat(rate)))
+}
+
+// TopUpMoneyFromDisplayWithRate converts a display amount with an explicit
+// rate snapshot, failing fast on saturation or non-positive results.
+func TopUpMoneyFromDisplayWithRate(display decimal.Decimal, rate float64) (decimal.Decimal, error) {
+	money, clamp := baseMoneyFromDisplayAmountWithRate(display, rate)
+	if clamp != nil {
+		return decimal.Zero, clamp
+	}
+	if money.LessThanOrEqual(decimal.Zero) {
+		return decimal.Zero, ErrInvalidTopUpQuota
+	}
+	return money, nil
+}
+
+// snapshotRateOrCurrent returns the frozen order rate, falling back to the
+// live rate for legacy rows created before the BillingRate column existed.
+func (topUp *TopUp) snapshotRateOrCurrent() float64 {
+	if topUp != nil && !math.IsNaN(topUp.BillingRate) && !math.IsInf(topUp.BillingRate, 0) && topUp.BillingRate > 0 {
+		return topUp.BillingRate
+	}
+	return topUpBillingRate()
+}
+
+// creditedTopUpMoney resolves the frozen credit for display-based orders
+// (Epay/Waffo/WaffoPancake/Creem, plus admin补单): Amount (display) *
+// snapshot BillingRate, fail-fast on saturation. Stripe orders carry a
+// top-up-group ratio in Money and credit the stored Money directly instead.
+func creditedTopUpMoney(topUp *TopUp) (decimal.Decimal, error) {
+	if topUp == nil {
+		return decimal.Zero, ErrTopUpNotFound
+	}
+	return TopUpMoneyFromDisplayWithRate(topUp.Amount, topUp.snapshotRateOrCurrent())
 }
 
 // TopUpMoneyFromDisplay converts a USD display amount to base money.
@@ -117,9 +176,21 @@ func ValidateTopUpMoneyCapacity(userId int, creditedMoney decimal.Decimal) error
 }
 
 func (topUp *TopUp) Insert() error {
-	var err error
-	err = DB.Create(topUp).Error
-	return err
+	// Fail-fast ledger bound on the credited Money snapshot before the row
+	// exists; the value is normalized to 8dp half-away here so float dust
+	// from decimal.NewFromFloat never reaches the decimal(24,8) column.
+	// Amount (display/count) keeps its own controller-side bound
+	// (TopUpMaxDisplayAmount), so fixtures with large Amount values still
+	// insert and fail at settlement instead of here.
+	money, err := common.MoneyFromDecimalStrict(topUp.Money)
+	if err != nil {
+		return ErrInvalidTopUpQuota
+	}
+	topUp.Money = money
+	if math.IsNaN(topUp.BillingRate) || math.IsInf(topUp.BillingRate, 0) || topUp.BillingRate <= 0 {
+		topUp.BillingRate = topUpBillingRate()
+	}
+	return DB.Create(topUp).Error
 }
 
 func topUpMoneyMaxCurrent(creditedMoney decimal.Decimal) (decimal.Decimal, error) {
@@ -267,13 +338,13 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if actualPaymentMethod != "" && topUp.PaymentMethod != actualPaymentMethod {
 			topUp.PaymentMethod = actualPaymentMethod
 		}
-		// Single-track: TopUp.Amount holds USD display, credited base money
-		// = Amount * BillingRate (8dp), fail-fast on saturation.
-		credited := baseMoneyFromDisplayAmount(topUp.Amount)
-		if _, err := common.MoneyFromDecimalStrict(credited); err != nil {
-			return ErrInvalidTopUpQuota
-		}
-		if credited.LessThanOrEqual(decimal.Zero) {
+		// Single-track: TopUp.Amount holds the display count, credited base
+		// money = Amount * frozen BillingRate snapshot (8dp, fail-fast on
+		// saturation). The order row is created at controller/topup.go
+		// RequestEpay; settlement reunites with that snapshot here instead of
+		// the live rate.
+		credited, err := creditedTopUpMoney(topUp)
+		if err != nil {
 			return ErrInvalidTopUpQuota
 		}
 		moneyToAdd = credited
@@ -334,8 +405,12 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 			return err
 		}
 
-		// Single-track: TopUp.Money already stores the credited base money
-		// (display * top-up ratio * BillingRate at order time).
+		// Single-track: TopUp.Money already stores the frozen credited base
+		// money (display * top-up-group ratio * BillingRate snapshot at order
+		// time, controller/topup_stripe.go RequestPay). The row is the single
+		// source of truth here: unlike display-based providers, settlement
+		// must not recompute from Amount because the group ratio is only
+		// frozen inside Money.
 		if _, err := common.MoneyFromDecimalStrict(topUp.Money); err != nil {
 			return ErrInvalidTopUpQuota
 		}
@@ -548,13 +623,20 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			return common.NewMessage("Order is not pending payment and cannot be completed")
 		}
 
-		// Single-track: Stripe orders credit Money directly (already base
-		// money with ratio); other orders credit Amount*BillingRate.
+		// Single-track: TopUp.Amount holds the display count, credited base
+		// money = Amount * frozen BillingRate snapshot (8dp, fail-fast on
+		// saturation). Admin补单 shares the Epay display semantics; the
+		// Stripe branch below instead credits the stored Money snapshot
+		// (display * top-up-group ratio * rate at order time).
 		var creditedMoney decimal.Decimal
 		if topUp.PaymentProvider == PaymentProviderStripe {
 			creditedMoney = topUp.Money
 		} else {
-			creditedMoney = baseMoneyFromDisplayAmount(topUp.Amount)
+			frozen, cerr := creditedTopUpMoney(topUp)
+			if cerr != nil {
+				return ErrInvalidTopUpQuota
+			}
+			creditedMoney = frozen
 		}
 		if _, err := common.MoneyFromDecimalStrict(creditedMoney); err != nil {
 			return ErrInvalidTopUpQuota
@@ -625,14 +707,20 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 			return err
 		}
 
-		// Single-track: Creem Amount already stores base money credited.
-		if _, err := common.MoneyFromDecimalStrict(topUp.Amount); err != nil {
+		// Single-track: TopUp.Amount holds display USD (product price) and the
+		// frozen credit is Amount * BillingRate snapshot, computed at order
+		// creation (controller/topup_creem.go RequestPay) and reunited here.
+		// The legacy Quota/500000*Rate bridge is gone: both sides derive from
+		// the same display source, so RequestPay and RechargeCreem cannot
+		// drift. Product.Quota survives only as product metadata/logs.
+		frozen, cerr := creditedTopUpMoney(topUp)
+		if cerr != nil {
 			return ErrInvalidTopUpQuota
 		}
-		if topUp.Amount.LessThanOrEqual(decimal.Zero) {
+		if _, err := common.MoneyFromDecimalStrict(frozen); err != nil {
 			return ErrInvalidTopUpQuota
 		}
-		moneyToAdd = topUp.Amount
+		moneyToAdd = frozen
 
 		// 构建更新字段，优先使用邮箱，如果邮箱为空则使用用户名
 		updateFields := map[string]any{}
@@ -697,16 +785,18 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return errors.New("invalid top-up order status")
 		}
 
-		// Single-track: Amount holds USD display, credited base money
-		// = Amount * BillingRate (8dp).
-		credited := baseMoneyFromDisplayAmount(topUp.Amount)
-		if _, err := common.MoneyFromDecimalStrict(credited); err != nil {
+		// Single-track: Amount holds the display count, credited base money
+		// = Amount * frozen BillingRate snapshot (8dp, fail-fast). The order
+		// row is created at controller/topup_waffo.go RequestWaffoPay;
+		// settlement reunites with that snapshot here.
+		frozen, cerr := creditedTopUpMoney(topUp)
+		if cerr != nil {
 			return ErrInvalidTopUpQuota
 		}
-		if credited.LessThanOrEqual(decimal.Zero) {
+		if _, err := common.MoneyFromDecimalStrict(frozen); err != nil {
 			return ErrInvalidTopUpQuota
 		}
-		moneyToAdd = credited
+		moneyToAdd = frozen
 
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
@@ -761,16 +851,18 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return errors.New("invalid top-up order status")
 		}
 
-		// Single-track: Amount holds USD display, credited base money
-		// = Amount * BillingRate (8dp).
-		credited := baseMoneyFromDisplayAmount(topUp.Amount)
-		if _, err := common.MoneyFromDecimalStrict(credited); err != nil {
+		// Single-track: Amount holds the display count, credited base money
+		// = Amount * frozen BillingRate snapshot (8dp, fail-fast). The order
+		// row is created at controller/topup_waffo_pancake.go
+		// RequestWaffoPancakePay; settlement reunites with that snapshot here.
+		frozen, cerr := creditedTopUpMoney(topUp)
+		if cerr != nil {
 			return ErrInvalidTopUpQuota
 		}
-		if credited.LessThanOrEqual(decimal.Zero) {
+		if _, err := common.MoneyFromDecimalStrict(frozen); err != nil {
 			return ErrInvalidTopUpQuota
 		}
-		moneyToAdd = credited
+		moneyToAdd = frozen
 
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess

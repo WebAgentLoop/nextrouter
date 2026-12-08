@@ -374,6 +374,7 @@ func RequestWaffoPancakePay(c *gin.Context) {
 		UserId:          id,
 		Amount:          decimal.NewFromInt(normalizeWaffoPancakeTopUpAmount(req.Amount)),
 		Money:           decimal.NewFromFloat(payMoney),
+		BillingRate:     operation_setting.GetBillingRate(),
 		TradeNo:         tradeNo,
 		PaymentMethod:   model.PaymentMethodWaffoPancake,
 		PaymentProvider: model.PaymentProviderWaffoPancake,

@@ -49,12 +49,20 @@ export function TransferDialog({
   transferring,
 }: TransferDialogProps) {
   const { t } = useTranslation()
-  // Phase 4a: input and display are base money. Legacy quota bridge remains
-  // only for the API payload until Phase 4b migrates the column.
+  // Product semantics: affiliate rewards transfer at a minimum of 1 base
+  // unit to avoid dust orders. The backend accepts 0.01, but the product
+  // keeps 1, so the minimum is hardcoded in copy (see note below) rather
+  // than derived from the ledger precision.
   const minimumAmount = 1
+  // Money口径: ledger settles in base money; both the cap and the payload
+  // are base money identity conversions (no quota bridge).
   const maximumAmount = quotaUnitsToDollars(availableQuota, availableMoney)
   const [amount, setAmount] = useState(minimumAmount)
-  const transferQuota = parseQuotaFromDollars(amount)
+  // Ledger precision is decimal(24,8): normalize the payload to 8dp so the
+  // request never carries float noise beyond money precision.
+  const transferQuota = parseQuotaFromDollars(
+    Number.isFinite(amount) ? Number(amount.toFixed(8)) : amount
+  )
   const availableQuotaUnits =
     availableQuota > 0 ? availableQuota : transferQuota
   const canTransfer =
@@ -116,6 +124,9 @@ export function TransferDialog({
           <div className='text-2xl font-semibold'>
             {formatQuota(availableQuota, availableMoney)}
           </div>
+          <p className='text-muted-foreground text-xs'>
+            {t('Available balance is shown in base money')}
+          </p>
         </div>
 
         <div className='space-y-3'>
@@ -137,6 +148,12 @@ export function TransferDialog({
           />
           <p className='text-muted-foreground text-xs'>
             {t('Minimum:')} {formatQuota(parseQuotaFromDollars(minimumAmount), minimumAmount)}
+          </p>
+          <p className='text-muted-foreground text-xs'>
+            {t('Minimum transfer is 1 base unit to avoid dust orders')}
+          </p>
+          <p className='text-muted-foreground text-xs'>
+            {t('Supports up to 8 decimal places')}
           </p>
         </div>
       </div>

@@ -26,7 +26,9 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { updatePasskeyDomains, updateSystemOption } from '../api'
 import type { UpdateOptionRequest, UpdatePasskeyDomainsRequest } from '../types'
 
-// Configuration keys that require status refresh
+// Configuration keys that require status refresh.
+// Legacy quota-display keys are frozen read-only compat and are never written
+// back from the UI, so they are intentionally absent here.
 const STATUS_RELATED_KEYS = new Set([
   'HeaderNavModules',
   'SidebarModulesAdmin',
@@ -34,11 +36,7 @@ const STATUS_RELATED_KEYS = new Set([
   'LogConsumeEnabled',
   'log_setting.user_export_enabled',
   'log_setting.max_range_days',
-  'USDExchangeRate',
   'DisplayTokenStatEnabled',
-  'general_setting.quota_display_type',
-  'general_setting.custom_currency_symbol',
-  'general_setting.custom_currency_exchange_rate',
   'general_setting.base_currency_symbol',
   'general_setting.billing_rate',
   'oidc.display_name',

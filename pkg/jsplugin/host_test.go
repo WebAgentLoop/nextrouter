@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/pluginkit"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,18 @@ func TestPluginkitConstantsMatchHost(t *testing.T) {
 	assert.Equal(t, constant.ChannelTypeNewAPI, pluginkit.ChannelTypeNewAPI)
 	assert.Equal(t, constant.ChannelTypeTaskPlugin, pluginkit.ChannelTypeTaskPlugin)
 	assert.Equal(t, relaycommon.MaxTaskDurationSeconds, pluginkit.MaxUsageSeconds)
-	assert.Equal(t, common.MaxQuota, pluginkit.MaxUsageQuota)
+	// The host ledger is single-track money now (8dp base currency): the
+	// plugin usage-count ceiling must still convert at the quota rate
+	// (money = quota/500000 at rate 1) without saturating, while an
+	// oversized multiple clamps at MaxMoney instead of wrapping.
+	bound, boundClamp := common.MoneyFromDecimalChecked(
+		decimal.NewFromInt(int64(pluginkit.MaxUsageQuota)).Div(decimal.NewFromInt(500000)))
+	require.Nil(t, boundClamp)
+	require.NoError(t, common.ValidateMoney(bound))
+	oversized, oversizedClamp := common.MoneyFromDecimalChecked(
+		decimal.NewFromInt(int64(pluginkit.MaxUsageQuota)).Mul(decimal.NewFromInt(500000)))
+	require.NotNil(t, oversizedClamp)
+	assert.True(t, oversized.Equal(common.MaxMoney), "oversized money = %s, want %s", oversized, common.MaxMoney)
 }
 
 func TestEngineConsoleLogUsesDebugLoggerAndRequestContext(t *testing.T) {

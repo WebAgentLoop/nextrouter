@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -58,10 +59,13 @@ func TestGPT6AstraBuiltinBilling(t *testing.T) {
 			}
 			params := service.BuildTieredTokenParams(usage, false, billingexpr.UsedVars(expression))
 			result, err := billingexpr.ComputeTieredQuotaWithRequest(&billingexpr.BillingSnapshot{
-				ExprString: expression, GroupRatio: 1, QuotaPerUnit: 500000,
+				ExprString: expression, GroupRatio: 1, BillingRate: 1,
 			}, params, billingexpr.RequestInput{Body: []byte(tc.request)})
 			require.NoError(t, err)
-			assert.Equal(t, tc.quota, result.ActualQuotaAfterGroup)
+			// Single-track money (USD base): money = quota/500000 at rate 1, 8dp.
+			wantMoney, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromInt(int64(tc.quota)).Div(decimal.NewFromInt(500000)))
+			require.Nil(t, moneyClamp)
+			assert.True(t, wantMoney.Equal(result.ActualMoneyAfterGroup), "money = %s, want %s", result.ActualMoneyAfterGroup, wantMoney)
 		})
 	}
 
@@ -133,10 +137,15 @@ func TestImageModelBuiltinPricesAndOverrides(t *testing.T) {
 			usage := &dto.Usage{PromptTokens: 1000, CompletionTokens: 100, PromptTokensDetails: dto.InputTokenDetails{
 				CachedTokens: 300, ImageTokens: 600, CachedTokensDetails: &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200)},
 			}}
-			result, err := billingexpr.ComputeTieredQuota(&billingexpr.BillingSnapshot{ExprString: expression, ExprHash: billingexpr.ExprHashString(expression), GroupRatio: 1, QuotaPerUnit: 500000},
+			result, err := billingexpr.ComputeTieredQuota(&billingexpr.BillingSnapshot{ExprString: expression, ExprHash: billingexpr.ExprHashString(expression), GroupRatio: 1, BillingRate: 1},
 				service.BuildTieredTokenParams(usage, false, billingexpr.UsedVars(expression)))
 			require.NoError(t, err)
-			assert.Equal(t, 4113, result.ActualQuotaAfterGroup)
+			// Legacy quota 4113 is round-half-up of cost/2 = 4112.5; money keeps
+			// full precision instead: cost/1e6 = 0.008225 USD at rate 1 (8dp),
+			// not 4113/500000 = 0.008226.
+			wantMoney, moneyClamp := common.MoneyFromDecimalChecked(decimal.RequireFromString("0.008225"))
+			require.Nil(t, moneyClamp)
+			assert.True(t, wantMoney.Equal(result.ActualMoneyAfterGroup), "money = %s, want %s", result.ActualMoneyAfterGroup, wantMoney)
 			encoded, err := common.Marshal(map[string]float64{name: 0})
 			require.NoError(t, err)
 			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(string(encoded)))
@@ -154,7 +163,7 @@ func TestImageModelBuiltinPricesAndOverrides(t *testing.T) {
 }
 
 // DeepSeek prices are peak/off-peak expressions in USD per 1M tokens; peak is
-// twice off-peak. The same usage settles to the same quota from a Chat,
+// twice off-peak. The same usage settles to the same money from a Chat,
 // Responses or Anthropic response, and the Search/Fetch routing names cost
 // $0.75 per 1,000 requests with no token price. Which tier runs depends on the clock; both are pinned here.
 func TestDeepSeekBuiltinBilling(t *testing.T) {
@@ -178,7 +187,7 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 	quota := func(expression string, usage *dto.Usage) billingexpr.TieredResult {
 		params := service.BuildTieredTokenParams(usage, usage.UsageSemantic == "anthropic", billingexpr.UsedVars(expression))
 		result, err := billingexpr.ComputeTieredQuota(&billingexpr.BillingSnapshot{
-			ExprString: expression, ExprHash: billingexpr.ExprHashString(expression), GroupRatio: 1, QuotaPerUnit: 500000,
+			ExprString: expression, ExprHash: billingexpr.ExprHashString(expression), GroupRatio: 1, BillingRate: 1,
 		}, params)
 		require.NoError(t, err)
 		return result
@@ -198,7 +207,10 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 			for name, usage := range map[string]*dto.Usage{"chat": chat, "responses": responses, "anthropic": anthropic} {
 				result := quota(expression, usage)
 				require.Contains(t, want, result.MatchedTier, name)
-				assert.Equal(t, want[result.MatchedTier], result.ActualQuotaAfterGroup, name)
+				// Single-track money (USD base): money = quota/500000 at rate 1, 8dp.
+				wantMoney, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromInt(int64(want[result.MatchedTier])).Div(decimal.NewFromInt(500000)))
+				require.Nil(t, moneyClamp)
+				assert.True(t, wantMoney.Equal(result.ActualMoneyAfterGroup), "%s: money = %s, want %s", name, result.ActualMoneyAfterGroup, wantMoney)
 			}
 		})
 	}
@@ -207,6 +219,9 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 		require.True(t, ok, model)
 		result := quota(expression, &dto.Usage{})
 		assert.Equal(t, billingexpr.BillingUnitRequest, result.BillingUnit, model)
-		assert.Equal(t, 375, result.ActualQuotaAfterGroup, model)
+		// $0.00075 per request at rate 1: 375/500000 = 0.00075 USD (8dp).
+		wantMoney, moneyClamp := common.MoneyFromDecimalChecked(decimal.RequireFromString("0.00075"))
+		require.Nil(t, moneyClamp)
+		assert.True(t, wantMoney.Equal(result.ActualMoneyAfterGroup), "%s: money = %s, want %s", model, result.ActualMoneyAfterGroup, wantMoney)
 	}
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -88,8 +89,18 @@ func calcViolationFeeMoney(amount, groupRatio float64, rate float64) decimal.Dec
 	if groupRatio <= 0 {
 		return decimal.Zero
 	}
-	// Single-track: money = amount(USD) * groupRatio * BillingRate (8dp).
-	money, _ := common.MoneyFromDecimalChecked(decimal.NewFromFloat(amount).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromFloat(rate)))
+	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return decimal.Zero
+	}
+	// Single-track: money = amount(USD) * groupRatio * BillingRate, half-away
+	// 8dp via common.MoneyFromDecimalChecked. Fail-closed: a saturated
+	// product is never charged (returns Zero). saturateMoney already emits a
+	// SysError; the contextual line below keeps the inputs auditable.
+	money, clamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(amount).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromFloat(rate)))
+	if clamp != nil {
+		common.SysError(common.LogText("violation fee clamped, skipped charge amount=%v group_ratio=%v rate=%v clamp=%v", amount, groupRatio, rate, clamp.AuditMap()))
+		return decimal.Zero
+	}
 	if money.LessThanOrEqual(decimal.Zero) {
 		return decimal.Zero
 	}

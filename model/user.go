@@ -1405,9 +1405,20 @@ func increaseUserQuota(id int, quota decimal.Decimal) (err error) {
 	return ErrWalletQuotaLimitExceeded
 }
 
+// ErrWalletQuotaBelowFloor rejects a wallet debit that would push the balance
+// below the ledger floor (common.MinMoney). Debt itself stays allowed
+// (overdraft semantics, same as ValidateMoney): only the floor breach fails.
+var ErrWalletQuotaBelowFloor = errors.New("wallet quota below minimum")
+
 func DecreaseUserQuota(id int, quota decimal.Decimal, db bool) (err error) {
 	if quota.IsNegative() {
 		return errors.New("quota cannot be negative")
+	}
+	// Validate before MoneyToMinor: an out-of-ledger delta would otherwise
+	// wrap int64 when scaled to minor units. In-ledger deltas map to at most
+	// 1e17 minor units, safely inside int64.
+	if err := common.ValidateMoney(quota); err != nil {
+		return err
 	}
 	minor := common.MoneyToMinor(quota)
 	gopool.Go(func() {
@@ -1424,11 +1435,30 @@ func DecreaseUserQuota(id int, quota decimal.Decimal, db bool) (err error) {
 }
 
 func decreaseUserQuota(id int, quota decimal.Decimal) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", quota.String())).Error
-	if err != nil {
+	// Floor the ledger at MinMoney while keeping overdraft allowed: the
+	// predicate and the decrement stay in one UPDATE so concurrent debits
+	// cannot jointly drill through the floor. A lost race against a missing
+	// user reports RecordNotFound; a lost race against the floor audits the
+	// breach and fails instead of crediting the user by wrapping.
+	floor := common.MinMoney.Add(quota)
+	result := DB.Model(&User{}).
+		Where("id = ? AND quota >= ?", id, floor.String()).
+		Update("quota", gorm.Expr("quota - ?", quota.String()))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 1 {
+		return nil
+	}
+	var count int64
+	if err := DB.Model(&User{}).Where("id = ?", id).Count(&count).Error; err != nil {
 		return err
 	}
-	return err
+	if count == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	common.SysError(common.LogText("wallet debit would breach the ledger floor user_id=%d debit=%s floor=%s", id, quota.StringFixed(8), common.MinMoney.StringFixed(8)))
+	return ErrWalletQuotaBelowFloor
 }
 
 func DeltaUpdateUserQuota(id int, delta decimal.Decimal) (err error) {

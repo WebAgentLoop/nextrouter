@@ -32,6 +32,9 @@ const defaultBillingSettings: BillingSettings = {
   'quota_setting.enable_free_model_pre_consume': true,
   'quota_setting.trust_quota_usd': 10,
   'quota_setting.pre_consume_multiplier': 1,
+  // Frozen legacy display compat: the backend treats these as read-only and
+  // the Currency & Display form never writes them back. Defaults stay so
+  // `getOptionValue` can still parse stored values.
   USDExchangeRate: 7,
   'general_setting.quota_display_type': 'USD',
   'general_setting.custom_currency_symbol': '¤',

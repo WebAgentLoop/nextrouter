@@ -74,15 +74,18 @@ func TestSmokeTestTaskExprValidatesDeclaredUsageVectors(t *testing.T) {
 			expectedError: "result must be finite and non-negative",
 		},
 		{
+			// The token/credit smoke vectors peak at the usage-fact ceiling;
+			// a fact past the host ledger bound must trip the guard, in
+			// money units (single-track ledger, 8dp).
 			name:          "negative token boundary",
 			schema:        map[string]jsplugin.UsageFieldSchema{"tokens": {Type: "number", Unit: "token"}},
-			expression:    fmt.Sprintf(`u("tokens") == %d ? -1 : 0`, common.MaxQuota),
+			expression:    fmt.Sprintf(`u("tokens") > %s ? -1 : 0`, common.MaxMoney.String()),
 			expectedError: "result must be finite and non-negative",
 		},
 		{
 			name:          "negative credit boundary",
 			schema:        map[string]jsplugin.UsageFieldSchema{"units": {Type: "number", Unit: "credit"}},
-			expression:    fmt.Sprintf(`u("units") == %d ? -1 : 0`, common.MaxQuota),
+			expression:    fmt.Sprintf(`u("units") > %s ? -1 : 0`, common.MaxMoney.String()),
 			expectedError: "result must be finite and non-negative",
 		},
 		{

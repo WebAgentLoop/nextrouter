@@ -105,7 +105,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 		ModelName:   "gpt-a",
 		TokenUsed:   60,
 		Count:       3,
-		Quota:       150,
+		Quota:       decimal.NewFromInt(150),
 	}, *rootRows[0])
 	// A token that still exists resolves to its current name.
 	require.Equal(t, 22, rootRows[1].TokenID)
@@ -120,7 +120,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 	require.Equal(t, "alice", adminRows[0].Username)
 	require.Equal(t, "vip", adminRows[0].UseGroup)
 	require.Equal(t, "east", adminRows[0].ChannelName)
-	require.Equal(t, 150, adminRows[0].Quota)
+	require.True(t, decimal.NewFromInt(150).Equal(adminRows[0].Quota), "quota = %s", adminRows[0].Quota)
 
 	selfRows, err := GetFlowQuotaData(900, 2000, "", 1, common.RoleCommonUser)
 	require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 	require.Empty(t, selfRows[0].ChannelName)
 	require.Empty(t, selfRows[0].TokenName)
 	require.Equal(t, "vip", selfRows[0].UseGroup)
-	require.Equal(t, 175, selfRows[0].Quota)
+	require.True(t, decimal.NewFromInt(175).Equal(selfRows[0].Quota), "quota = %s", selfRows[0].Quota)
 }
 
 func TestLogQuotaDataSplitsRowsByUseGroupTokenChannelAndNode(t *testing.T) {

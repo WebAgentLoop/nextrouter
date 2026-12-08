@@ -27,6 +27,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -1294,7 +1295,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	insertTaskPluginRouteTask(t, &model.Task{
 		TaskID: "task-b", UserId: 7, Platform: constant.TaskPlatform("route-query-test"),
 		Status: model.TaskStatusInProgress, Progress: "50%", CreatedAt: 20, Data: taskData,
-		ChannelId: 999, Quota: 12345, PrivateData: model.TaskPrivateData{UpstreamTaskID: "private-upstream-id", Key: "secret"},
+		ChannelId: 999, Quota: decimal.NewFromInt(12345), PrivateData: model.TaskPrivateData{UpstreamTaskID: "private-upstream-id", Key: "secret"},
 	})
 
 	nextHandlerCalled := false

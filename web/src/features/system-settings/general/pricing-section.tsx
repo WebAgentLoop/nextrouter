@@ -31,14 +31,6 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
@@ -52,49 +44,30 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
-import { safeNumberFieldProps } from '../utils/numeric-field'
+
+/**
+ * Legacy quota-display option keys (Display Mode / Custom currency / CNY rate).
+ * The single-track ledger settles in base money and the backend treats these
+ * keys as frozen read-only compat: the UI never writes them back. Listed here
+ * as defense-in-depth so a stale dirty field can never reach `updateOption`.
+ */
+const FROZEN_LEGACY_OPTION_KEYS = new Set([
+  'USDExchangeRate',
+  'general_setting.quota_display_type',
+  'general_setting.custom_currency_symbol',
+  'general_setting.custom_currency_exchange_rate',
+])
 
 const createPricingSchema = (t: (key: string) => string) =>
-  z
-    .object({
-      USDExchangeRate: z.coerce
+  z.object({
+    DisplayTokenStatEnabled: z.boolean(),
+    general_setting: z.object({
+      base_currency_symbol: z.string().min(1, t('Base currency symbol is required')).max(8),
+      billing_rate: z.coerce
         .number()
         .min(0.0001, t('Exchange rate must be greater than 0')),
-      DisplayTokenStatEnabled: z.boolean(),
-      general_setting: z.object({
-        quota_display_type: z.enum(['USD', 'CNY', 'CUSTOM']),
-        custom_currency_symbol: z.string().max(8).optional(),
-        custom_currency_exchange_rate: z.coerce
-          .number()
-          .min(0.0001, t('Exchange rate must be greater than 0'))
-          .optional(),
-        base_currency_symbol: z.string().min(1, t('Base currency symbol is required')).max(8),
-        billing_rate: z.coerce
-          .number()
-          .min(0.0001, t('Exchange rate must be greater than 0')),
-      }),
-    })
-    .superRefine((data, ctx) => {
-      const displayType = data.general_setting.quota_display_type
-
-      if (displayType === 'CUSTOM') {
-        if (!data.general_setting.custom_currency_symbol?.trim()) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: ['general_setting', 'custom_currency_symbol'],
-            message: t('Custom currency symbol is required'),
-          })
-        }
-
-        if (data.general_setting.custom_currency_exchange_rate == null) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: ['general_setting', 'custom_currency_exchange_rate'],
-            message: t('Exchange rate is required'),
-          })
-        }
-      }
-    })
+    }),
+  })
 
 type PricingFormValues = z.infer<ReturnType<typeof createPricingSchema>>
 
@@ -118,6 +91,8 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
       defaultValues,
       onSubmit: async (_data, changedFields) => {
         for (const [key, value] of Object.entries(changedFields)) {
+          // Frozen legacy display keys are never written back.
+          if (FROZEN_LEGACY_OPTION_KEYS.has(key)) continue
           if (value === undefined || value === null) continue
           if (typeof value === 'object') continue
 
@@ -137,8 +112,6 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
       },
     })
 
-  const displayType = form.watch('general_setting.quota_display_type') ?? 'USD'
-
   return (
     <>
       <FormNavigationGuard when={isDirty} />
@@ -153,129 +126,19 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
               isResetDisabled={!isDirty}
             />
             <FormDirtyIndicator isDirty={isDirty} />
-            <FormField
-              control={form.control}
-              name='general_setting.quota_display_type'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Display Mode')}</FormLabel>
-                  <Select
-                    items={[
-                      { value: 'USD', label: t('USD') },
-                      { value: 'CNY', label: t('CNY') },
-                      { value: 'CUSTOM', label: t('Custom Currency') },
-                    ]}
-                    value={field.value}
-                    onValueChange={field.onChange}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder={t('Select display mode')} />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        <SelectItem value='USD'>{t('USD')}</SelectItem>
-                        <SelectItem value='CNY'>{t('CNY')}</SelectItem>
-                        <SelectItem value='CUSTOM'>
-                          {t('Custom Currency')}
-                        </SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <FormDescription>
-                    {t('Choose how quota values are shown to users')}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            {displayType !== 'USD' && displayType !== 'CUSTOM' && (
-              <FormField
-                control={form.control}
-                name='USDExchangeRate'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('CNY per USD')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        step='0.01'
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Real exchange rate between USD and your payment gateway currency'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
+            <div className='bg-muted/50 space-y-1 rounded-lg p-3 text-sm'>
+              <p className='font-medium'>
+                {t(
+                  'Base money ledger: amounts are stored as base-currency decimals'
                 )}
-              />
-            )}
-
-            {displayType === 'CUSTOM' && (
-              <div className='grid gap-4 sm:grid-cols-2'>
-                <FormField
-                  control={form.control}
-                  name='general_setting.custom_currency_symbol'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Custom Currency Symbol')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          type='text'
-                          value={field.value ?? ''}
-                          onChange={field.onChange}
-                          name={field.name}
-                          onBlur={field.onBlur}
-                          ref={field.ref}
-                          maxLength={8}
-                          placeholder={t('e.g. ¥ or HK$')}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t('Prefix used when displaying prices')}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name='general_setting.custom_currency_exchange_rate'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Units per USD')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          type='number'
-                          step='0.01'
-                          value={field.value ?? ''}
-                          onChange={(e) =>
-                            field.onChange(
-                              e.target.value === ''
-                                ? undefined
-                                : e.target.valueAsNumber
-                            )
-                          }
-                          name={field.name}
-                          onBlur={field.onBlur}
-                          ref={field.ref}
-                          placeholder={t('e.g. 8 means 1 USD = 8 units')}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t('Conversion rate from USD to your custom currency')}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-            )}
+              </p>
+              <p className='text-muted-foreground'>
+                {t('Legacy display modes are frozen and read-only')}
+              </p>
+              <p className='text-muted-foreground'>
+                {t('Only base currency symbol and billing rate affect display')}
+              </p>
+            </div>
 
             <div className='grid gap-4 sm:grid-cols-2'>
               <FormField
@@ -335,6 +198,9 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
                 )}
               />
             </div>
+            <p className='text-muted-foreground text-xs'>
+              {t('Stored amounts never change when display settings change')}
+            </p>
 
             <FormField
               control={form.control}

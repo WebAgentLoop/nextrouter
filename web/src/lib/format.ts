@@ -93,11 +93,6 @@ export function formatQuota(quota: number, money?: number | null): string {
 }
 
 /**
- * Parse a base-money input back to legacy quota units (compat writes).
- * New ledger settles in money; this bridge remains until Phase 4b migrates
- * the quota column: `quota = money * QuotaPerUnit / BillingRate`.
- */
-/**
  * Parse a base-money input back to ledger money (identity, no bridge).
  * Ledger settles in base money; inputs are already money.
  */
@@ -120,20 +115,21 @@ export function quotaUnitsToDollars(
 }
 
 /**
- * Convert quota/money to a plain number suitable for an editable input.
- * Phase 4b precision is always 2 decimals (step 0.01).
+ * Convert a ledger money amount to a plain number suitable for an editable input.
+ * Ledger precision is decimal(24,8): preserve up to 8dp with trailing-zero trim
+ * so edit fields never truncate sub-cent balances.
  */
 export function quotaUnitsToEditableAmount(
   units: number,
   money?: number | null
 ): number {
   const amount = quotaUnitsToDollars(units, money)
-  return Number(amount.toFixed(2))
+  return Number(amount.toFixed(8))
 }
 
-/** Input step for the money editable field (always 0.01 in Phase 4b). */
+/** Input step for the money editable field (ledger precision: 0.00000001). */
 export function getEditableQuotaStep(): number {
-  return 0.01
+  return 0.00000001
 }
 
 // ============================================================================

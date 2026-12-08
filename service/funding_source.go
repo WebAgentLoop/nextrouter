@@ -96,8 +96,14 @@ type SubscriptionFunding struct {
 
 func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription }
 
-func (s *SubscriptionFunding) PreConsume(_ decimal.Decimal) error {
-	// amount 参数被忽略，使用内部 s.amount（已在构造时根据 preConsumedQuota 计算）
+func (s *SubscriptionFunding) PreConsume(amount decimal.Decimal) error {
+	// Honor the caller's target: BillingSession always passes the effective
+	// (trust-adjusted) money, which wins over the construction-time snapshot.
+	// A non-positive target keeps s.amount as the fallback default (e.g. the
+	// minimal 1-minor subscription pre-consume built by NewBillingSession).
+	if amount.GreaterThan(decimal.Zero) {
+		s.amount = amount
+	}
 	res, err := model.PreConsumeUserSubscription(s.requestId, s.userId, s.modelName, 0, s.amount)
 	if err != nil {
 		return err

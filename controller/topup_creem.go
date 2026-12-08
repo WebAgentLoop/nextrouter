@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"io"
+	"math"
 	"net/http"
 	"time"
 
@@ -100,7 +101,29 @@ func (*CreemAdaptor) RequestPay(c *gin.Context, req *CreemPayRequest) {
 	}
 
 	id := c.GetInt("id")
-	if rejectInvalidCreditedQuota(c, id, decimal.NewFromInt(selectedProduct.Quota)) {
+	// Single-track: the credited base money derives from the display price
+	// only (display * BillingRate snapshot, 8dp fail-fast), the same source
+	// model/topup.go RechargeCreem settles with. Product.Quota is legacy
+	// metadata (quota units) and must not enter the money path.
+	rate := operation_setting.GetBillingRate()
+	if math.IsNaN(selectedProduct.Price) || math.IsInf(selectedProduct.Price, 0) || selectedProduct.Price <= 0 {
+		logger.LogError(c.Request.Context(), common.LogText("Creem invalid product price user_id=%d product_id=%s price=%v", id, selectedProduct.ProductId, selectedProduct.Price))
+		paymentError(c, common.NewMessage("Product configuration error"))
+		return
+	}
+	display, displayClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(selectedProduct.Price))
+	if displayClamp != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Creem product price out of ledger user_id=%d product_id=%s price=%v clamp=%v", id, selectedProduct.ProductId, selectedProduct.Price, displayClamp.AuditMap()))
+		paymentError(c, common.NewMessage("Product configuration error"))
+		return
+	}
+	credited, err := model.TopUpMoneyFromDisplayWithRate(display, rate)
+	if err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Creem product price cannot be credited user_id=%d product_id=%s price=%v error=%q", id, selectedProduct.ProductId, selectedProduct.Price, err.Error()))
+		paymentError(c, common.NewMessage("Product configuration error"))
+		return
+	}
+	if rejectInvalidCreditedQuota(c, id, credited) {
 		return
 	}
 
@@ -115,11 +138,15 @@ func (*CreemAdaptor) RequestPay(c *gin.Context, req *CreemPayRequest) {
 	referenceId := "ref_" + common.Sha1([]byte(reference))
 
 	// 先创建订单记录，使用产品配置的金额和充值额度
-	// Single-track: Amount is display USD (product price), Money is base money.
+	// Single-track: Amount is display USD (product price), Money is the frozen
+	// credited base money (display * BillingRate snapshot). Settlement
+	// (model/topup.go RechargeCreem) credits Amount * snapshot, so both sides
+	// share this one source.
 	topUp := &model.TopUp{
 		UserId:          id,
-		Amount:          decimal.NewFromFloat(selectedProduct.Price),
-		Money:           decimal.NewFromInt(selectedProduct.Quota).Mul(decimal.NewFromFloat(operation_setting.GetBillingRate())).Div(decimal.NewFromInt(500000)),
+		Amount:          display,
+		Money:           credited,
+		BillingRate:     rate,
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodCreem,
 		PaymentProvider: model.PaymentProviderCreem,

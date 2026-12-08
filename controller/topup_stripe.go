@@ -123,6 +123,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		UserId:          id,
 		Amount:          decimal.NewFromInt(req.Amount),
 		Money:           decimal.NewFromFloat(chargedMoney),
+		BillingRate:     operation_setting.GetBillingRate(),
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodStripe,
 		PaymentProvider: model.PaymentProviderStripe,

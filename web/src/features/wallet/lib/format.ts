@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
 
+import { formatMoneyDirect, formatPaymentAmount } from '@/lib/currency'
+
 import { DEFAULT_DISCOUNT_RATE } from '../constants'
 
 // ============================================================================
@@ -25,14 +27,14 @@ import { DEFAULT_DISCOUNT_RATE } from '../constants'
 // ============================================================================
 
 /**
- * Format Creem price with currency symbol (USD/EUR)
+ * Format a Creem product price in its gateway currency (USD/EUR).
+ * Converges to `formatPaymentAmount` so ISO currency display stays in one place.
  */
 export function formatCreemPrice(
   price: number,
   currency: 'USD' | 'EUR'
 ): string {
-  const symbol = currency === 'EUR' ? '€' : '$'
-  return `${symbol}${price.toFixed(2)}`
+  return formatPaymentAmount(price, currency)
 }
 
 /**
@@ -49,18 +51,16 @@ export function formatQuotaShort(quota: number): string {
 }
 
 /**
- * Format currency amount that is already in local currency.
- * This is used for payment amounts that have been calculated via priceRatio.
+ * Format a base-money amount for wallet display.
+ * Converges to `formatMoneyDirect` (8dp trim + base symbol); amounts here are
+ * already base money, so no exchange-rate conversion happens.
  */
 export function formatCurrency(amount: number | string): string {
   const numeric =
     typeof amount === 'number' ? amount : Number.parseFloat(String(amount))
   if (!Number.isFinite(numeric)) return '-'
 
-  return new Intl.NumberFormat(undefined, {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: Math.abs(numeric) >= 1 ? 2 : 4,
-  }).format(numeric)
+  return formatMoneyDirect(numeric)
 }
 
 /**
@@ -75,19 +75,28 @@ export function getDiscountLabel(discount: number, t: TFunction): string {
 }
 
 /**
- * Calculate pricing details for a preset amount
+ * Calculate pricing details for a preset amount.
+ *
+ * Ledger is single-track base money: preset, price and discount are all base
+ * money multipliers, so no currency conversion happens here.
+ *
+ * @deprecated `usdExchangeRate` is ignored (kept only for call-site stability).
+ * Pass `presetValue`, `priceRatio` and `discount`; base money needs no rate.
  */
 export function calculatePresetPricing(
   presetValue: number,
   priceRatio: number,
   discount: number,
+  /** @deprecated Ignored; base money needs no exchange rate. */
   usdExchangeRate: number = 1
 ) {
+  void usdExchangeRate
   const originalPrice = presetValue * priceRatio
   const actualPrice = originalPrice * discount
   const savedAmount = originalPrice - actualPrice
   const hasDiscount = discount < 1.0
-  const displayValue = presetValue * usdExchangeRate
+  // Base money direct: the preset itself is the display amount.
+  const displayValue = presetValue
 
   return {
     displayValue,

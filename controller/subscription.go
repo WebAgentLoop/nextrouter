@@ -118,6 +118,39 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 
 // ---- Admin APIs ----
 
+// validateSubscriptionPlanMoney normalizes PriceAmount/TotalAmount to 8dp
+// half-away (common.MoneyFromDecimalChecked) and enforces ledger bounds.
+// PriceAmount is base money capped at 9999; TotalAmount 0 means unlimited,
+// otherwise it must fit the ledger (common.MaxMoney). Both stay non-negative.
+func validateSubscriptionPlanMoney(plan *model.SubscriptionPlan) error {
+	if plan.PriceAmount.IsNegative() {
+		return common.NewMessage("Price cannot be negative")
+	}
+	if plan.PriceAmount.GreaterThan(decimal.NewFromInt(9999)) {
+		return common.NewMessage("Price cannot exceed 9999")
+	}
+	price, clamp := common.MoneyFromDecimalChecked(plan.PriceAmount)
+	if clamp != nil {
+		return common.NewMessage("Price cannot exceed 9999")
+	}
+	plan.PriceAmount = price
+	if err := common.ValidateMoney(plan.PriceAmount); err != nil {
+		return common.NewMessage("Price cannot exceed 9999")
+	}
+	if plan.TotalAmount.IsNegative() {
+		return common.NewMessage("Total quota cannot be negative")
+	}
+	total, clamp := common.MoneyFromDecimalChecked(plan.TotalAmount)
+	if clamp != nil {
+		return common.NewMessage("Total quota exceeds the maximum allowed")
+	}
+	plan.TotalAmount = total
+	if err := common.ValidateMoney(plan.TotalAmount); err != nil {
+		return common.NewMessage("Total quota exceeds the maximum allowed")
+	}
+	return nil
+}
+
 func AdminListSubscriptionPlans(c *gin.Context) {
 	var plans []model.SubscriptionPlan
 	if err := model.DB.Order("sort_order desc, id desc").Find(&plans).Error; err != nil {
@@ -153,12 +186,8 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan title cannot be empty")
 		return
 	}
-	if req.Plan.PriceAmount.IsNegative() {
-		common.ApiErrorT(c, "Price cannot be negative")
-		return
-	}
-	if req.Plan.PriceAmount.GreaterThan(decimal.NewFromInt(9999)) {
-		common.ApiErrorT(c, "Price cannot exceed 9999")
+	if err := validateSubscriptionPlanMoney(&req.Plan); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	if req.Plan.Currency == "" {
@@ -179,10 +208,6 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 	}
 	if req.Plan.MaxPurchasePerUser < 0 {
 		common.ApiErrorT(c, "Purchase limit cannot be negative")
-		return
-	}
-	if req.Plan.TotalAmount.IsNegative() {
-		common.ApiErrorT(c, "Total quota cannot be negative")
 		return
 	}
 	req.Plan.UpgradeGroup = strings.TrimSpace(req.Plan.UpgradeGroup)
@@ -232,12 +257,8 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan title cannot be empty")
 		return
 	}
-	if req.Plan.PriceAmount.IsNegative() {
-		common.ApiErrorT(c, "Price cannot be negative")
-		return
-	}
-	if req.Plan.PriceAmount.GreaterThan(decimal.NewFromInt(9999)) {
-		common.ApiErrorT(c, "Price cannot exceed 9999")
+	if err := validateSubscriptionPlanMoney(&req.Plan); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	req.Plan.Id = id
@@ -253,10 +274,6 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 	}
 	if req.Plan.MaxPurchasePerUser < 0 {
 		common.ApiErrorT(c, "Purchase limit cannot be negative")
-		return
-	}
-	if req.Plan.TotalAmount.IsNegative() {
-		common.ApiErrorT(c, "Total quota cannot be negative")
 		return
 	}
 	req.Plan.UpgradeGroup = strings.TrimSpace(req.Plan.UpgradeGroup)

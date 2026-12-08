@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -107,9 +108,15 @@ func TestXAIModeratedVideoKeepsItsCharge(t *testing.T) {
 	_, trace, err := billingexpr.RunExprWithRequest(expression, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
 	require.NoError(t, err)
 	assert.Equal(t, "720p", trace.MatchedTier)
+	// Single-track money: task expressions return USD directly, so money =
+	// USD * BillingRate * GroupRatio (8dp). Submit-time estimate on the
+	// reserved facts (8s, 720p, 1 image): 8*0.14 + 1*0.01 = 1.13 USD.
+	estimated, moneyClamp := common.MoneyFromDecimalChecked(decimal.RequireFromString("1.13"))
+	require.Nil(t, moneyClamp)
 	snapshot := &billingexpr.BillingSnapshot{
 		BillingMode: billing_setting.BillingModeTieredExpr, ModelName: videoModel, ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
-		GroupRatio: 1, QuotaPerUnit: 500000, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: facts,
+		GroupRatio: 1, BillingRate: 1, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: facts,
+		EstimatedMoneyBeforeGroup: estimated, EstimatedMoneyAfterGroup: estimated,
 	}
 
 	for _, tc := range []struct {
@@ -183,7 +190,10 @@ func TestXAIModeratedVideoKeepsItsCharge(t *testing.T) {
 			settled, _, err := service.EvaluateTaskCompletionUsage(snapshot, result.UsageFacts)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantTier, settled.MatchedTier)
-			assert.Equal(t, tc.wantQuota, settled.ActualQuotaAfterGroup)
+			// money = quota/500000 at rate 1 (single-track ledger, 8dp).
+			wantMoney, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromInt(int64(tc.wantQuota)).Div(decimal.NewFromInt(500000)))
+			require.Nil(t, moneyClamp)
+			assert.True(t, wantMoney.Equal(settled.ActualMoneyAfterGroup), "money = %s, want %s", settled.ActualMoneyAfterGroup, wantMoney)
 
 			task.Status = model.TaskStatusSuccess
 			artifacts, err := adaptor.ListArtifacts(task)
@@ -566,9 +576,15 @@ func TestXAIEditSettlesOnOutputResolution(t *testing.T) {
 	reserved, err := adaptor.ExtractUsageFactsValidated(c, info)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"seconds": float64(6), "resolution": "720p", "input_images": float64(0), "input_video_seconds": float64(15), "moderated": false}, reserved)
+	// Single-track money: task expressions return USD directly, so money =
+	// USD * BillingRate * GroupRatio (8dp). Submit-time estimate on the
+	// reserved facts (6s, 720p, 15s input video): 6*0.07 + 15*0.01 = 0.57 USD.
+	estimated, moneyClamp := common.MoneyFromDecimalChecked(decimal.RequireFromString("0.57"))
+	require.Nil(t, moneyClamp)
 	snapshot := &billingexpr.BillingSnapshot{
 		BillingMode: billing_setting.BillingModeTieredExpr, ModelName: videoModel, ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
-		GroupRatio: 1, QuotaPerUnit: 500000, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: reserved,
+		GroupRatio: 1, BillingRate: 1, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: reserved,
+		EstimatedMoneyBeforeGroup: estimated, EstimatedMoneyAfterGroup: estimated,
 	}
 
 	for _, tc := range []struct {
@@ -604,7 +620,10 @@ func TestXAIEditSettlesOnOutputResolution(t *testing.T) {
 			settled, _, err := service.EvaluateTaskCompletionUsage(snapshot, result.UsageFacts)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantTier, settled.MatchedTier)
-			assert.Equal(t, tc.wantQuota, settled.ActualQuotaAfterGroup)
+			// money = quota/500000 at rate 1 (single-track ledger, 8dp).
+			wantMoney, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromInt(int64(tc.wantQuota)).Div(decimal.NewFromInt(500000)))
+			require.Nil(t, moneyClamp)
+			assert.True(t, wantMoney.Equal(settled.ActualMoneyAfterGroup), "money = %s, want %s", settled.ActualMoneyAfterGroup, wantMoney)
 		})
 	}
 	moov := len(ftyp) + len(mdat)

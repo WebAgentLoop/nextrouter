@@ -1,6 +1,8 @@
 package model
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
@@ -282,6 +285,9 @@ var userQuotaColumns = []string{"quota", "used_quota", "aff_quota", "aff_history
 // ensureUserQuotaColumns rejects a legacy 32-bit wallet schema before any
 // migrations run. The 64-bit-only build intentionally does not auto-upgrade
 // an existing wallet; operators must migrate it explicitly before starting.
+// Columns already converted to the single-track decimal(24,8) ledger pass:
+// bigint (MySQL, incl. unsigned) / bigint+int8 (PostgreSQL), or
+// numeric/decimal with precision 24 and scale 8.
 func ensureUserQuotaColumns(db *gorm.DB, dbType common.DatabaseType) error {
 	if common.GetEnvOrDefaultBool("SKIP_64BIT_QUOTA_SCHEMA_CHECK", false) {
 		common.SysLog(common.LogText("SKIP_64BIT_QUOTA_SCHEMA_CHECK=true; skipping user quota schema check"))
@@ -293,48 +299,137 @@ func ensureUserQuotaColumns(db *gorm.DB, dbType common.DatabaseType) error {
 	if !db.Migrator().HasTable(&User{}) {
 		return nil
 	}
-	columnTypes, err := db.Migrator().ColumnTypes(&User{})
-	if err != nil {
-		return fmt.Errorf("failed to inspect users schema: %w", err)
-	}
 	for _, expected := range userQuotaColumns {
-		for _, actual := range columnTypes {
-			if !strings.EqualFold(actual.Name(), expected) {
-				continue
+		ok, is32Bit, detail, err := checkUserQuotaColumn(db, dbType, expected)
+		if err != nil {
+			// Metadata lookup failed (permissions, transient error): fall back
+			// to the driver type-name heuristic instead of blocking startup,
+			// but still reject anything that is clearly 32-bit.
+			common.SysLog(common.LogText("Warning: failed to inspect users.%s (%v); falling back to driver type names", expected, err))
+			if fallbackRejectsUserQuotaColumn(db, expected) {
+				return fmt.Errorf("users.%s type check inconclusive; 32-bit is not supported", expected)
 			}
-			dataType := actual.DatabaseTypeName()
-			if !is64BitIntegerType(dbType, dataType) {
-				return fmt.Errorf("users.%s uses %s; 32-bit is not supported", expected, dataType)
-			}
+			continue
 		}
+		if ok {
+			continue
+		}
+		if is32Bit {
+			return fmt.Errorf("users.%s uses %s; 32-bit is not supported", expected, detail)
+		}
+		return fmt.Errorf("users.%s uses %s; only bigint or decimal(24,8) are supported", expected, detail)
 	}
 	return nil
 }
 
-func is64BitIntegerType(dbType common.DatabaseType, dataType string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(dataType))
+// checkUserQuotaColumn reports whether a users quota column is already a
+// 64-bit integer or the decimal(24,8) ledger type. is32Bit distinguishes a
+// definite 32-bit column from other unsupported types for error messaging.
+func checkUserQuotaColumn(db *gorm.DB, dbType common.DatabaseType, column string) (ok bool, is32Bit bool, detail string, err error) {
 	switch dbType {
 	case common.DatabaseTypeMySQL:
-		return normalized == "bigint" || normalized == "unsigned bigint" || normalized == "bigint unsigned"
+		var colType string
+		var precision, scale sql.NullInt64
+		if err := db.Raw(`SELECT COLUMN_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = ?`,
+			column).Row().Scan(&colType, &precision, &scale); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return true, false, "", nil // column absent; AutoMigrate creates it as decimal
+			}
+			return false, false, "", err
+		}
+		if colType == "" {
+			return true, false, "", nil // column absent; AutoMigrate creates it as decimal
+		}
+		normalized := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(colType)), " ", "")
+		if strings.HasPrefix(normalized, "bigint") {
+			return true, false, colType, nil
+		}
+		if strings.HasPrefix(normalized, "decimal(24,8)") {
+			return true, false, colType, nil
+		}
+		if strings.Contains(normalized, "int") {
+			return false, true, colType, nil
+		}
+		return false, false, colType, nil
 	case common.DatabaseTypePostgreSQL:
-		return normalized == "bigint" || normalized == "int8"
+		var dataType string
+		var precision, scale sql.NullInt64
+		if err := db.Raw(`SELECT data_type, numeric_precision, numeric_scale FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = ?`,
+			column).Row().Scan(&dataType, &precision, &scale); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return true, false, "", nil // column absent; AutoMigrate creates it as decimal
+			}
+			return false, false, "", err
+		}
+		if dataType == "" {
+			return true, false, "", nil // column absent; AutoMigrate creates it as decimal
+		}
+		normalized := strings.ToLower(strings.TrimSpace(dataType))
+		if normalized == "bigint" || normalized == "int8" {
+			return true, false, dataType, nil
+		}
+		if normalized == "numeric" && precision.Valid && scale.Valid && precision.Int64 == 24 && scale.Int64 == 8 {
+			return true, false, dataType, nil
+		}
+		switch normalized {
+		case "integer", "int", "int4", "smallint", "int2":
+			return false, true, dataType, nil
+		default:
+			return false, false, dataType, nil
+		}
 	default:
-		return false
+		return false, false, "", fmt.Errorf("unsupported database type %s for user quota schema check", dbType)
 	}
+}
+
+// fallbackRejectsUserQuotaColumn is the fail-safe used when information_schema
+// is unreadable: accept 64-bit integers and decimal/numeric (precision
+// unverifiable here), reject clear 32-bit types and anything unrecognized.
+func fallbackRejectsUserQuotaColumn(db *gorm.DB, column string) bool {
+	columnTypes, err := db.Migrator().ColumnTypes(&User{})
+	if err != nil {
+		return true
+	}
+	for _, actual := range columnTypes {
+		if !strings.EqualFold(actual.Name(), column) {
+			continue
+		}
+		normalized := strings.ToLower(strings.TrimSpace(actual.DatabaseTypeName()))
+		if is64BitIntegerTypeName(normalized) {
+			return false
+		}
+		if strings.HasPrefix(normalized, "decimal") || normalized == "numeric" {
+			common.SysLog(common.LogText("Warning: users.%s precision unverified (%s); assuming ledger decimal", column, actual.DatabaseTypeName()))
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func is64BitIntegerTypeName(normalized string) bool {
+	compact := strings.ReplaceAll(normalized, " ", "")
+	return compact == "bigint" || compact == "unsignedbigint" || compact == "bigintunsigned" ||
+		compact == "bigint(20)" || compact == "int8"
 }
 
 func migrateDB() error {
 	if err := migrateTokenKeyUniqueness(DB); err != nil {
 		return err
 	}
-	// Single-track money ledger: ensure all ledger columns are decimal(24,8).
-	// Idempotent: checks current type first, safe to run twice on fresh and old DBs.
-	migrateMoneyLedgerDecimal()
+	// Single-track money ledger: ensure all ledger columns are decimal(24,8),
+	// converting legacy quota-unit values to base money exactly once.
+	// Idempotent: converted columns carry a money_ledger_migrations record and
+	// are skipped on later boots; ambiguous state blocks startup instead of
+	// silently re-scaling values.
+	if err := migrateMoneyLedgerDecimal(); err != nil {
+		return err
+	}
 	if err := migratePrefillGroupUniqueness(DB); err != nil {
 		return err
 	}
-	// Migrate price_amount column from float/double to decimal for existing tables
-	migrateSubscriptionPlanPriceAmount()
 	// Migrate model_limits column from varchar to text for existing tables
 	if err := migrateTokenModelLimitsToText(); err != nil {
 		return err
@@ -416,7 +511,25 @@ func migrateLOGDB() error {
 		return err
 	}
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		return migrateClickHouseLogDB()
+		if err := migrateClickHouseLogDB(); err != nil {
+			return err
+		}
+		// The ClickHouse logs.quota migration runs here (not in migrateDB):
+		// during InitDB, LOG_DB is still nil when a split log database is
+		// configured, so the main-DB pass can never reach it.
+		return migrateClickHouseMoneyColumn()
+	}
+	// Shared database: logs.quota was already handled by the main-DB pass
+	// (db_name "main"). A split log database gets its own pass with its own
+	// conversion records (db_name "log") so values are never scaled twice.
+	if separateLogDB() {
+		logsTable, err := moneyLedgerTableName(LOG_DB, &Log{})
+		if err != nil {
+			return err
+		}
+		if err := migrateMoneyColumnToDecimal(LOG_DB, moneyLedgerLogDB, logsTable, "quota", true, operation_setting.GetBillingRate()); err != nil {
+			return err
+		}
 	}
 	return LOG_DB.AutoMigrate(&Log{})
 }
@@ -525,7 +638,7 @@ func ensureSubscriptionPlanTableSQLite() error {
 ` + "`id`" + ` integer,
 ` + "`title`" + ` varchar(128) NOT NULL,
 ` + "`subtitle`" + ` varchar(255) DEFAULT '',
-` + "`price_amount`" + ` decimal(10,6) NOT NULL,
+` + "`price_amount`" + ` decimal(24,8) NOT NULL DEFAULT 0,
 ` + "`currency`" + ` varchar(8) NOT NULL DEFAULT 'USD',
 ` + "`duration_unit`" + ` varchar(16) NOT NULL DEFAULT 'month',
 ` + "`duration_value`" + ` integer NOT NULL DEFAULT 1,
@@ -540,7 +653,7 @@ func ensureSubscriptionPlanTableSQLite() error {
 ` + "`max_purchase_per_user`" + ` integer DEFAULT 0,
 ` + "`upgrade_group`" + ` varchar(64) DEFAULT '',
 ` + "`downgrade_group`" + ` varchar(64) DEFAULT '',
-` + "`total_amount`" + ` bigint NOT NULL DEFAULT 0,
+` + "`total_amount`" + ` decimal(24,8) NOT NULL DEFAULT 0,
 ` + "`quota_reset_period`" + ` varchar(16) DEFAULT 'never',
 ` + "`quota_reset_custom_seconds`" + ` bigint DEFAULT 0,
 ` + "`created_at`" + ` bigint,
@@ -562,7 +675,7 @@ PRIMARY KEY (` + "`id`" + `)
 	required := []sqliteColumnDef{
 		{Name: "title", DDL: "`title` varchar(128) NOT NULL"},
 		{Name: "subtitle", DDL: "`subtitle` varchar(255) DEFAULT ''"},
-		{Name: "price_amount", DDL: "`price_amount` decimal(10,6) NOT NULL"},
+		{Name: "price_amount", DDL: "`price_amount` decimal(24,8) NOT NULL DEFAULT 0"},
 		{Name: "currency", DDL: "`currency` varchar(8) NOT NULL DEFAULT 'USD'"},
 		{Name: "duration_unit", DDL: "`duration_unit` varchar(16) NOT NULL DEFAULT 'month'"},
 		{Name: "duration_value", DDL: "`duration_value` integer NOT NULL DEFAULT 1"},
@@ -577,7 +690,7 @@ PRIMARY KEY (` + "`id`" + `)
 		{Name: "max_purchase_per_user", DDL: "`max_purchase_per_user` integer DEFAULT 0"},
 		{Name: "upgrade_group", DDL: "`upgrade_group` varchar(64) DEFAULT ''"},
 		{Name: "downgrade_group", DDL: "`downgrade_group` varchar(64) DEFAULT ''"},
-		{Name: "total_amount", DDL: "`total_amount` bigint NOT NULL DEFAULT 0"},
+		{Name: "total_amount", DDL: "`total_amount` decimal(24,8) NOT NULL DEFAULT 0"},
 		{Name: "quota_reset_period", DDL: "`quota_reset_period` varchar(16) DEFAULT 'never'"},
 		{Name: "quota_reset_custom_seconds", DDL: "`quota_reset_custom_seconds` bigint DEFAULT 0"},
 		{Name: "created_at", DDL: "`created_at` bigint"},
@@ -647,189 +760,618 @@ func migrateTokenModelLimitsToText() error {
 	return nil
 }
 
-// migrateSubscriptionPlanPriceAmount migrates price_amount column from float/double to decimal(10,6)
-// This is safe to run multiple times - it checks the column type first
-func migrateSubscriptionPlanPriceAmount() {
-	// SQLite doesn't support ALTER COLUMN, and its type affinity handles this automatically
-	// Skip early to avoid GORM parsing the existing table DDL which may cause issues
-	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-		return
-	}
-
-	tableName := "subscription_plans"
-	columnName := "price_amount"
-
-	// Check if table exists first
-	if !DB.Migrator().HasTable(tableName) {
-		return
-	}
-
-	// Check if column exists
-	if !DB.Migrator().HasColumn(&SubscriptionPlan{}, columnName) {
-		return
-	}
-
-	var alterSQL string
-	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-		// PostgreSQL: Check if already decimal/numeric
-		var dataType string
-		if err := DB.Raw(`SELECT data_type FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
-			tableName, columnName).Scan(&dataType).Error; err != nil {
-			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
-		} else if dataType == "numeric" {
-			return // Already decimal/numeric
-		}
-		alterSQL = fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN %s TYPE decimal(10,6) USING %s::decimal(10,6)`,
-			tableName, columnName, columnName)
-	} else if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
-		// MySQL: Check if already decimal
-		var columnType string
-		if err := DB.Raw(`SELECT COLUMN_TYPE FROM information_schema.columns
-				WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`,
-			tableName, columnName).Scan(&columnType).Error; err != nil {
-			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
-		} else if strings.HasPrefix(strings.ToLower(columnType), "decimal") {
-			return // Already decimal
-		}
-		alterSQL = fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s decimal(10,6) NOT NULL DEFAULT 0",
-			tableName, columnName)
-	} else {
-		return
-	}
-
-	if alterSQL != "" {
-		if err := DB.Exec(alterSQL).Error; err != nil {
-			common.SysLog(common.LogText("Warning: failed to migrate %s.%s to decimal: %v", tableName, columnName, err))
-		} else {
-			common.SysLog(common.LogText("Successfully migrated %s.%s to decimal(10,6)", tableName, columnName))
-		}
-	}
+// moneyLedgerColumn is one ledger column that must end up decimal(24,8).
+// Model anchors the table: the name is derived from the GORM schema at
+// runtime (TableName() overrides honored), so the historical wrong names
+// (quota_datas, midjourneies) cannot recur.
+// Convert marks columns whose legacy values are quota units (500000 = $1)
+// needing a one-time conversion to base money. Columns already storing
+// display/payment money (top-up amounts, order money, plan prices) are
+// type-only: their values are preserved exactly and only the column type
+// changes. Rationale per column:
+//   - top_ups.amount/money, subscription_orders.money: legacy payment records
+//     mixing USD amounts and quota units per provider; no single divisor is
+//     valid, so values are preserved as-is (wallet balances are unaffected).
+//   - subscription_plans.price_amount: USD display price, already decimal.
+type moneyLedgerColumn struct {
+	Model   any
+	Column  string
+	Convert bool
+	LogDB   bool // lives in the log database (logs table) when split
 }
+
+// moneyLedgerDBNames scopes conversion records to the database that owns the
+// table, so a later log-DB split/merge can never silently re-scale values.
+const (
+	moneyLedgerMainDB = "main"
+	moneyLedgerLogDB  = "log"
+)
+
+// moneyLedgerLegacyUnitsPerUSD is the retired quota-unit scale (500000 = $1),
+// kept only for the one-time migration below. New code uses base money.
+const moneyLedgerLegacyUnitsPerUSD = 500000.0
 
 // moneyLedgerDecimalColumns lists every single-track ledger column that must
 // be decimal(24,8). Fresh DBs get it via AutoMigrate; old DBs upgrading from
-// int/float get it here. Idempotent: each column is inspected first.
-var moneyLedgerDecimalColumns = []struct {
-	Table  string
-	Column string
-}{
-	{"users", "quota"},
-	{"users", "used_quota"},
-	{"users", "aff_quota"},
-	{"users", "aff_history"},
-	{"tokens", "remain_quota"},
-	{"tokens", "used_quota"},
-	{"logs", "quota"},
-	{"quota_datas", "quota"},
-	{"redemptions", "quota"},
-	{"channels", "used_quota"},
-	{"top_ups", "amount"},
-	{"top_ups", "money"},
-	{"tasks", "quota"},
-	{"midjourneies", "quota"},
-	{"checkins", "quota_awarded"},
-	{"subscription_plans", "price_amount"},
-	{"subscription_plans", "total_amount"},
-	{"subscription_orders", "money"},
-	{"user_subscriptions", "amount_total"},
-	{"user_subscriptions", "amount_used"},
-	{"subscription_pre_consume_records", "pre_consumed"},
+// int/float get it here, with legacy quota-unit values converted to base
+// money exactly once (see migrateMoneyColumnToDecimal).
+var moneyLedgerDecimalColumns = []moneyLedgerColumn{
+	{Model: &User{}, Column: "quota", Convert: true},
+	{Model: &User{}, Column: "used_quota", Convert: true},
+	{Model: &User{}, Column: "aff_quota", Convert: true},
+	{Model: &User{}, Column: "aff_history", Convert: true},
+	{Model: &Token{}, Column: "remain_quota", Convert: true},
+	{Model: &Token{}, Column: "used_quota", Convert: true},
+	{Model: &Log{}, Column: "quota", Convert: true, LogDB: true},
+	{Model: &QuotaData{}, Column: "quota", Convert: true},
+	{Model: &Redemption{}, Column: "quota", Convert: true},
+	{Model: &Channel{}, Column: "used_quota", Convert: true},
+	{Model: &TopUp{}, Column: "amount", Convert: false},
+	{Model: &TopUp{}, Column: "money", Convert: false},
+	{Model: &Task{}, Column: "quota", Convert: true},
+	{Model: &Midjourney{}, Column: "quota", Convert: true},
+	{Model: &Checkin{}, Column: "quota_awarded", Convert: true},
+	{Model: &SubscriptionPlan{}, Column: "price_amount", Convert: false},
+	{Model: &SubscriptionPlan{}, Column: "total_amount", Convert: true},
+	{Model: &SubscriptionOrder{}, Column: "money", Convert: false},
+	{Model: &UserSubscription{}, Column: "amount_total", Convert: true},
+	{Model: &UserSubscription{}, Column: "amount_used", Convert: true},
+	{Model: &SubscriptionPreConsumeRecord{}, Column: "pre_consumed", Convert: true},
 }
 
-// migrateMoneyLedgerDecimal ensures ledger columns are decimal(24,8) on
-// MySQL/PostgreSQL, no-ops on SQLite (dynamic typing + AutoMigrate covers it),
-// and alters ClickHouse logs.quota separately. Safe to run twice.
-func migrateMoneyLedgerDecimal() {
+// MoneyLedgerMigration records one converted ledger column so the scaling
+// UPDATE never runs twice. The BillingRate snapshot documents which rate the
+// stored values were converted with.
+type MoneyLedgerMigration struct {
+	Id          int64   `gorm:"primaryKey"`
+	DbName      string  `gorm:"type:varchar(16);not null;uniqueIndex:idx_money_ledger_mig,priority:1"`
+	TableName   string  `gorm:"type:varchar(64);not null;uniqueIndex:idx_money_ledger_mig,priority:2"`
+	ColumnName  string  `gorm:"type:varchar(64);not null;uniqueIndex:idx_money_ledger_mig,priority:3"`
+	BillingRate float64 `gorm:"not null;default:0"`
+	ConvertedAt int64   `gorm:"bigint;not null;default:0"`
+}
+
+func moneyLedgerTableName(db *gorm.DB, model any) (string, error) {
+	if tabler, ok := model.(interface{ TableName() string }); ok {
+		return tabler.TableName(), nil
+	}
+	stmt := &gorm.Statement{DB: db}
+	if err := stmt.Parse(model); err != nil {
+		return "", err
+	}
+	return stmt.Schema.Table, nil
+}
+
+// separateLogDB reports whether the log database is independently configured.
+// In that case the logs table is migrated in migrateLOGDB (where LOG_DB is
+// ready), not in the main-DB pass.
+func separateLogDB() bool {
+	return strings.TrimSpace(os.Getenv("LOG_SQL_DSN")) != ""
+}
+
+func ensureMoneyLedgerMigrationTable() error {
+	if DB == nil {
+		return fmt.Errorf("money ledger migration requires the main database to be initialized")
+	}
+	return DB.AutoMigrate(&MoneyLedgerMigration{})
+}
+
+func hasMoneyLedgerMigration(dbName, tableName, columnName string) (bool, error) {
+	if DB == nil {
+		return false, fmt.Errorf("money ledger migration record unavailable: main database is nil")
+	}
+	var count int64
+	if err := DB.Model(&MoneyLedgerMigration{}).
+		Where("db_name = ? AND table_name = ? AND column_name = ?", dbName, tableName, columnName).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func recordMoneyLedgerMigration(dbName, tableName, columnName string, rate float64) error {
+	if DB == nil {
+		return fmt.Errorf("cannot record money ledger migration for %s.%s: main database is nil", tableName, columnName)
+	}
+	migration := MoneyLedgerMigration{
+		DbName:      dbName,
+		TableName:   tableName,
+		ColumnName:  columnName,
+		BillingRate: rate,
+		ConvertedAt: common.GetTimestamp(),
+	}
+	return DB.Where(MoneyLedgerMigration{DbName: dbName, TableName: tableName, ColumnName: columnName}).
+		FirstOrCreate(&migration).Error
+}
+
+// moneyLedgerBlockedError is the fail-closed message for ambiguous ledger
+// state: decimal columns with data but no conversion record. Starting up
+// would risk treating legacy quota units as base money (a 500000x silent
+// amplification), so the operator must either restore the pre-ledger backup
+// or confirm the values are already base money by inserting the record.
+func moneyLedgerBlockedError(dbName, tableName, columnName string, rows int64, rate float64) error {
+	return fmt.Errorf("money ledger migration blocked: %s.%s is already decimal but holds %d rows with no conversion record; "+
+		"values may still be legacy quota units (500000=$1). Restore the pre-ledger backup and restart, "+
+		"or confirm the values are already base money and record (converted_at is unix seconds, use the current time): "+
+		"INSERT INTO money_ledger_migrations (db_name, table_name, column_name, billing_rate, converted_at) VALUES ('%s', '%s', '%s', %v, %d); backup advised",
+		tableName, columnName, rows, dbName, tableName, columnName, rate, common.GetTimestamp())
+}
+
+// migrateMoneyLedgerDecimal converts every main-DB ledger column to
+// decimal(24,8), scaling legacy quota-unit values to base money exactly once.
+// Any unsafe state returns an error and blocks startup; warnings cover only
+// states that a later boot (or AutoMigrate) resolves on its own.
+func migrateMoneyLedgerDecimal() error {
+	if err := ensureMoneyLedgerMigrationTable(); err != nil {
+		return err
+	}
+	rate := operation_setting.GetBillingRate()
 	for _, c := range moneyLedgerDecimalColumns {
-		// Skip log table here when log DB is ClickHouse (handled below).
-		if c.Table == "logs" && common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		if c.LogDB && separateLogDB() {
+			// Split log database: handled in migrateLOGDB where LOG_DB exists.
 			continue
 		}
-		migrateMoneyColumnToDecimal(c.Table, c.Column)
+		tableName, err := moneyLedgerTableName(DB, c.Model)
+		if err != nil {
+			common.SysLog(common.LogText("Warning: failed to resolve table name for %s: %v", c.Column, err))
+			continue
+		}
+		if err := migrateMoneyColumnToDecimal(DB, moneyLedgerMainDB, tableName, c.Column, c.Convert, rate); err != nil {
+			return err
+		}
 	}
-	// ClickHouse log DB: logs.quota Int32 -> Decimal(24,8).
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		migrateClickHouseMoneyColumn()
+	return nil
+}
+
+type moneyColumnKind int
+
+const (
+	moneyColumnDecimal     moneyColumnKind = iota // already decimal(24,8)
+	moneyColumnLegacyInt                          // int/bigint: quota units (or type-only ints)
+	moneyColumnLegacyMoney                        // float/double/other-precision decimal
+	moneyColumnUnknown
+)
+
+// moneyColumnDef carries the rebuild parts for a MySQL MODIFY that preserves
+// the original nullability, default and unsigned variant.
+type moneyColumnDef struct {
+	kind       moneyColumnKind
+	nullable   bool
+	hasDefault bool
+	defValue   string
+	unsigned   bool
+	detail     string
+}
+
+// inspectMoneyColumn classifies the current column type. A metadata query
+// failure returns an error: the caller must not guess and issue a blind
+// ALTER, it either records nothing or blocks startup (fail closed).
+func inspectMoneyColumn(db *gorm.DB, dbType common.DatabaseType, tableName, columnName string) (moneyColumnDef, error) {
+	switch dbType {
+	case common.DatabaseTypeMySQL:
+		var colType, isNullable, extra string
+		var colDefault sql.NullString
+		var precision, scale sql.NullInt64
+		if err := db.Raw(`SELECT COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, NUMERIC_PRECISION, NUMERIC_SCALE
+			FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+			tableName, columnName).Row().Scan(&colType, &isNullable, &colDefault, &extra, &precision, &scale); err != nil {
+			return moneyColumnDef{}, err
+		}
+		def := moneyColumnDef{
+			nullable:   strings.EqualFold(strings.TrimSpace(isNullable), "YES"),
+			unsigned:   strings.Contains(strings.ToLower(colType), "unsigned"),
+			detail:     colType,
+			hasDefault: colDefault.Valid,
+			defValue:   "",
+		}
+		if colDefault.Valid {
+			if _, err := decimal.NewFromString(strings.TrimSpace(colDefault.String)); err == nil {
+				def.defValue = strings.TrimSpace(colDefault.String)
+			} else {
+				// Expression default (e.g. DEFAULT (0)): cannot be rebuilt
+				// safely, so it is dropped by the ALTER; logged by caller.
+				def.hasDefault = false
+			}
+		}
+		normalized := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(colType)), " ", "")
+		switch {
+		case strings.HasPrefix(normalized, "decimal(24,8)"):
+			def.kind = moneyColumnDecimal
+		case strings.Contains(normalized, "decimal") || normalized == "numeric":
+			def.kind = moneyColumnLegacyMoney
+		case strings.Contains(normalized, "int"):
+			def.kind = moneyColumnLegacyInt
+		case strings.Contains(normalized, "float") || strings.Contains(normalized, "double") || strings.Contains(normalized, "real"):
+			def.kind = moneyColumnLegacyMoney
+		default:
+			def.kind = moneyColumnUnknown
+		}
+		return def, nil
+	case common.DatabaseTypePostgreSQL:
+		var dataType, isNullable string
+		var colDefault sql.NullString
+		var precision, scale sql.NullInt64
+		if err := db.Raw(`SELECT data_type, is_nullable, column_default, numeric_precision, numeric_scale
+			FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
+			tableName, columnName).Row().Scan(&dataType, &isNullable, &colDefault, &precision, &scale); err != nil {
+			return moneyColumnDef{}, err
+		}
+		def := moneyColumnDef{nullable: strings.EqualFold(strings.TrimSpace(isNullable), "YES"), detail: dataType}
+		normalized := strings.ToLower(strings.TrimSpace(dataType))
+		switch {
+		case normalized == "numeric" && precision.Valid && scale.Valid && precision.Int64 == 24 && scale.Int64 == 8:
+			def.kind = moneyColumnDecimal
+		case normalized == "numeric":
+			def.kind = moneyColumnLegacyMoney
+		case normalized == "bigint" || normalized == "int8" || normalized == "integer" ||
+			normalized == "int" || normalized == "int4" || normalized == "smallint" || normalized == "int2":
+			def.kind = moneyColumnLegacyInt
+		case normalized == "double precision" || normalized == "real" || normalized == "float8" || normalized == "float4":
+			def.kind = moneyColumnLegacyMoney
+		default:
+			def.kind = moneyColumnUnknown
+		}
+		return def, nil
+	case common.DatabaseTypeSQLite:
+		// SQLite has no ALTER COLUMN: the declared type is informational.
+		// INTEGER-affinity columns store converted decimals (as TEXT/REAL)
+		// without loss, REAL legacy floats read back exactly as stored, so
+		// only the value conversion matters here, never a type rewrite.
+		// NOTE: read PRAGMA directly — the driver's ColumnTypes normalizes
+		// "decimal(24,8)" to "decimal", losing the precision we match on.
+		var pragmaRows []struct {
+			Name string `gorm:"column:name"`
+			Type string `gorm:"column:type"`
+		}
+		if err := db.Raw(fmt.Sprintf(`PRAGMA table_info("%s")`, strings.ReplaceAll(tableName, `"`, `""`))).Scan(&pragmaRows).Error; err != nil {
+			return moneyColumnDef{}, err
+		}
+		for _, col := range pragmaRows {
+			if !strings.EqualFold(col.Name, columnName) {
+				continue
+			}
+			declared := strings.ToLower(strings.TrimSpace(col.Type))
+			def := moneyColumnDef{detail: col.Type}
+			switch {
+			case strings.Contains(declared, "decimal(24,8)") || strings.Contains(declared, "numeric(24,8)"):
+				def.kind = moneyColumnDecimal
+			case strings.Contains(declared, "decimal") || strings.Contains(declared, "numeric"):
+				def.kind = moneyColumnLegacyMoney
+			case strings.Contains(declared, "int"):
+				def.kind = moneyColumnLegacyInt
+			case strings.Contains(declared, "real") || strings.Contains(declared, "floa") || strings.Contains(declared, "doub"):
+				def.kind = moneyColumnLegacyMoney
+			default:
+				def.kind = moneyColumnUnknown
+			}
+			return def, nil
+		}
+		return moneyColumnDef{}, sql.ErrNoRows
+	default:
+		return moneyColumnDef{}, fmt.Errorf("unsupported database type %s for %s.%s", dbType, tableName, columnName)
 	}
 }
 
-func migrateMoneyColumnToDecimal(tableName, columnName string) {
-	db := DB
-	// Log table may live in LOG_DB when separate.
-	if tableName == "logs" && LOG_DB != nil && LOG_DB != DB {
-		db = LOG_DB
+// mysqlMoneyColumnDDL rebuilds the decimal(24,8) definition from the inspected
+// original, preserving nullability, default and the unsigned variant instead
+// of forcing NOT NULL DEFAULT 0.
+func mysqlMoneyColumnDDL(columnName string, def moneyColumnDef) string {
+	var sb strings.Builder
+	sb.WriteString("`" + columnName + "` decimal(24,8)")
+	if def.unsigned {
+		sb.WriteString(" UNSIGNED")
 	}
-	if db == nil || !db.Migrator().HasTable(tableName) {
-		return
+	if def.nullable {
+		sb.WriteString(" NULL")
+	} else {
+		sb.WriteString(" NOT NULL")
+	}
+	if def.hasDefault && def.defValue != "" {
+		sb.WriteString(" DEFAULT " + def.defValue)
+	}
+	return sb.String()
+}
+
+// migrateMoneyColumnToDecimal ensures one ledger column is decimal(24,8),
+// converting legacy quota-unit values to base money exactly once when
+// convert is true. Already-converted columns carry a money_ledger_migrations
+// record and are never re-scaled; ambiguous state blocks startup.
+func migrateMoneyColumnToDecimal(db *gorm.DB, dbName, tableName, columnName string, convert bool, rate float64) error {
+	if db == nil {
+		return fmt.Errorf("money ledger migration for %s.%s requires a database connection", tableName, columnName)
+	}
+	if !db.Migrator().HasTable(tableName) {
+		// Fresh install before AutoMigrate: the table is created with the
+		// correct type moments later; the empty-table marker is written then.
+		common.SysLog(common.LogText("Warning: money ledger migration skipped %s.%s: table not found (created by AutoMigrate)", tableName, columnName))
+		return nil
 	}
 	if !db.Migrator().HasColumn(tableName, columnName) {
-		return
+		common.SysLog(common.LogText("Warning: money ledger migration skipped %s.%s: column not found (created by AutoMigrate)", tableName, columnName))
+		return nil
 	}
-	if common.UsingMainDatabase(common.DatabaseTypeSQLite) && tableName != "logs" {
-		// SQLite dynamic typing stores decimals in INT columns without loss;
-		// AutoMigrate creates correct type for fresh DBs. Old DBs keep working.
-		return
+	converted, err := hasMoneyLedgerMigration(dbName, tableName, columnName)
+	if err != nil {
+		return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
 	}
-	if tableName == "logs" && common.UsingLogDatabase(common.DatabaseTypeSQLite) {
-		return
+	dbType := common.MainDatabaseType()
+	if dbName == moneyLedgerLogDB {
+		dbType = common.LogDatabaseType()
 	}
-	var alterSQL string
-	if (tableName == "logs" && common.UsingLogDatabase(common.DatabaseTypePostgreSQL)) ||
-		(tableName != "logs" && common.UsingMainDatabase(common.DatabaseTypePostgreSQL)) {
-		var dataType string
-		var precision, scale *int
-		if err := db.Raw(`SELECT data_type, numeric_precision, numeric_scale FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
-			tableName, columnName).Row().Scan(&dataType, &precision, &scale); err != nil {
-			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
-		} else if dataType == "numeric" && precision != nil && scale != nil && *precision == 24 && *scale == 8 {
-			return
+	info, err := inspectMoneyColumn(db, dbType, tableName, columnName)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			common.SysLog(common.LogText("Warning: money ledger migration skipped %s.%s: column not found (created by AutoMigrate)", tableName, columnName))
+			return nil
 		}
-		alterSQL = fmt.Sprintf(`ALTER TABLE "%s" ALTER COLUMN "%s" TYPE decimal(24,8) USING "%s"::decimal(24,8)`,
-			tableName, columnName, columnName)
-	} else if (tableName == "logs" && common.UsingLogDatabase(common.DatabaseTypeMySQL)) ||
-		(tableName != "logs" && common.UsingMainDatabase(common.DatabaseTypeMySQL)) {
-		var columnType string
-		if err := db.Raw(`SELECT COLUMN_TYPE FROM information_schema.columns
-			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
-			tableName, columnName).Scan(&columnType).Error; err != nil {
-			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
-		} else if strings.EqualFold(strings.ReplaceAll(columnType, " ", ""), "decimal(24,8)") {
-			return
+		if converted {
+			// Values were already converted; a metadata hiccup must not
+			// re-trigger anything. AutoMigrate keeps the type correct.
+			common.SysLog(common.LogText("Warning: failed to inspect converted %s.%s: %v", tableName, columnName, err))
+			return nil
 		}
-		alterSQL = fmt.Sprintf("ALTER TABLE `%s` MODIFY COLUMN `%s` decimal(24,8) NOT NULL DEFAULT 0",
-			tableName, columnName)
-	} else {
-		return
+		return fmt.Errorf("money ledger migration for %s.%s: failed to inspect column type: %w (check permissions; backup advised)", tableName, columnName, err)
 	}
-	if alterSQL != "" {
-		if err := db.Exec(alterSQL).Error; err != nil {
-			common.SysLog(common.LogText("Warning: failed to migrate %s.%s to decimal(24,8): %v", tableName, columnName, err))
-		} else {
-			common.SysLog(common.LogText("Successfully migrated %s.%s to decimal(24,8)", tableName, columnName))
+	if info.kind == moneyColumnDecimal {
+		if converted {
+			return nil
 		}
+		rows, err := countMoneyColumnRows(db, tableName)
+		if err != nil {
+			return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
+		}
+		if rows > 0 {
+			// Fail closed: decimal columns with data but no record may hold
+			// unconverted quota units from an earlier incomplete migration.
+			return moneyLedgerBlockedError(dbName, tableName, columnName, rows, rate)
+		}
+		if err := recordMoneyLedgerMigration(dbName, tableName, columnName, rate); err != nil {
+			return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
+		}
+		common.SysLog(common.LogText("Money ledger %s.%s already decimal(24,8), recorded", tableName, columnName))
+		return nil
+	}
+	if converted {
+		// Values are already base money; only the type may still lag (e.g. a
+		// previous run converted values but the ALTER did not persist). Never
+		// touch data on this path.
+		if err := alterMoneyColumnType(db, dbType, tableName, columnName, info); err != nil {
+			common.SysLog(common.LogText("Warning: failed to align converted %s.%s to decimal(24,8): %v", tableName, columnName, err))
+		}
+		return nil
+	}
+	// No conversion record yet: an empty table has nothing to scale, so record
+	// it and let AutoMigrate (or the align path above) own the type. This also
+	// terminates the fresh-install path without a second boot doing anything.
+	rows, err := countMoneyColumnRows(db, tableName)
+	if err != nil {
+		return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
+	}
+	if rows == 0 {
+		if err := alterMoneyColumnType(db, dbType, tableName, columnName, info); err != nil {
+			common.SysLog(common.LogText("Warning: failed to align empty %s.%s to decimal(24,8): %v (AutoMigrate covers it)", tableName, columnName, err))
+		}
+		if err := recordMoneyLedgerMigration(dbName, tableName, columnName, rate); err != nil {
+			return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
+		}
+		return nil
+	}
+	if info.kind == moneyColumnUnknown {
+		return fmt.Errorf("money ledger migration blocked: %s.%s uses unsupported type %s; convert manually to base money and record, or restore the pre-ledger backup",
+			tableName, columnName, info.detail)
+	}
+	if info.kind == moneyColumnLegacyMoney && convert {
+		return fmt.Errorf("money ledger migration blocked: %s.%s holds floating/money type %s, refusing to divide legacy quota units by %v; "+
+			"convert manually to base money and record, or restore the pre-ledger backup", tableName, columnName, info.detail, moneyLedgerLegacyUnitsPerUSD)
+	}
+	if err := alterMoneyColumnType(db, dbType, tableName, columnName, info); err != nil {
+		return fmt.Errorf("money ledger migration for %s.%s: failed to alter column type: %w (backup advised)", tableName, columnName, err)
+	}
+	if convert {
+		// ALTER first, then scale: writing fractional money into the old
+		// integer column would truncate to whole units. The marker is written
+		// only after the UPDATE succeeds, so a crash between the two fails
+		// closed on the next boot instead of double-scaling.
+		if err := convertMoneyColumnValues(db, dbType, tableName, columnName, rate); err != nil {
+			return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
+		}
+	}
+	if err := recordMoneyLedgerMigration(dbName, tableName, columnName, rate); err != nil {
+		return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised; values were converted but the record write failed, refusing to continue)", tableName, columnName, err)
+	}
+	common.SysLog(common.LogText("Successfully migrated %s.%s to decimal(24,8)", tableName, columnName))
+	return nil
+}
+
+// alterMoneyColumnType rewrites the column to decimal(24,8). MySQL rebuilds
+// the definition from the inspected original (nullability, default, unsigned
+// preserved). PostgreSQL ALTER COLUMN TYPE keeps NOT NULL and the default
+// expression. SQLite has no ALTER COLUMN: dynamic typing stores decimals in
+// legacy INT columns without loss, so this is a documented no-op.
+func alterMoneyColumnType(db *gorm.DB, dbType common.DatabaseType, tableName, columnName string, info moneyColumnDef) error {
+	switch dbType {
+	case common.DatabaseTypeMySQL:
+		return db.Exec(fmt.Sprintf("ALTER TABLE `%s` MODIFY COLUMN %s", tableName, mysqlMoneyColumnDDL(columnName, info))).Error
+	case common.DatabaseTypePostgreSQL:
+		quotedTable := `"` + tableName + `"`
+		quotedColumn := `"` + columnName + `"`
+		return db.Exec(fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN %s TYPE decimal(24,8) USING %s::decimal(24,8)`,
+			quotedTable, quotedColumn, quotedColumn)).Error
+	case common.DatabaseTypeSQLite:
+		return nil
+	default:
+		return fmt.Errorf("unsupported database type %s for %s.%s", dbType, tableName, columnName)
 	}
 }
 
-func migrateClickHouseMoneyColumn() {
-	if LOG_DB == nil {
-		return
+func countMoneyColumnRows(db *gorm.DB, tableName string) (int64, error) {
+	var count int64
+	if err := db.Table(tableName).Count(&count).Error; err != nil {
+		return 0, err
 	}
+	return count, nil
+}
+
+// convertMoneyColumnValues scales legacy quota-unit values to base money in
+// one UPDATE: money = quota / 500000 * rate (8dp), clamped to
+// [MinMoney, MaxMoney]. The WHERE clause skips zeros and NULLs (NULL
+// comparisons stay NULL, preserving nullable columns). Only legacy integer
+// columns reach this function, so every scaled value is a genuine quota unit.
+func convertMoneyColumnValues(db *gorm.DB, dbType common.DatabaseType, tableName, columnName string, rate float64) error {
+	maxMoney := common.MaxMoney.String()
+	minMoney := common.MinMoney.String()
+	var updateSQL string
+	switch dbType {
+	case common.DatabaseTypeMySQL:
+		updateSQL = fmt.Sprintf("UPDATE `%s` SET `%s` = LEAST(GREATEST(ROUND(CAST(`%s` AS DECIMAL(32,8)) / %v * CAST(? AS DECIMAL(30,10)), 8), %s), %s) WHERE `%s` <> 0",
+			tableName, columnName, columnName, moneyLedgerLegacyUnitsPerUSD, minMoney, maxMoney, columnName)
+	case common.DatabaseTypePostgreSQL:
+		updateSQL = fmt.Sprintf(`UPDATE "%s" SET "%s" = LEAST(GREATEST(ROUND(("%s"::numeric / %v * CAST(? AS numeric)), 8), %s), %s) WHERE "%s" <> 0`,
+			tableName, columnName, columnName, moneyLedgerLegacyUnitsPerUSD, minMoney, maxMoney, columnName)
+	case common.DatabaseTypeSQLite:
+		// NOTE: the divisor must stay a float literal (500000.0): with an
+		// integer literal SQLite performs integer division and truncates
+		// every sub-dollar remainder to zero before scaling.
+		updateSQL = fmt.Sprintf(`UPDATE "%s" SET "%s" = min(max(round("%s" / 500000.0 * ?, 8), %s), %s) WHERE "%s" <> 0`,
+			tableName, columnName, columnName, minMoney, maxMoney, columnName)
+	default:
+		return fmt.Errorf("unsupported database type %s for value conversion of %s.%s", dbType, tableName, columnName)
+	}
+	result := db.Exec(updateSQL, rate)
+	if result.Error != nil {
+		return fmt.Errorf("failed to convert %s.%s values to base money (rate %v): %w", tableName, columnName, rate, result.Error)
+	}
+	converted := result.RowsAffected
+	atBound, err := countMoneyColumnAtBound(db, dbType, tableName, columnName, minMoney, maxMoney)
+	if err != nil {
+		common.SysLog(common.LogText("Warning: converted %d rows in %s.%s (rate %v), bound audit unavailable: %v", converted, tableName, columnName, rate, err))
+		return nil
+	}
+	common.SysLog(common.LogText("Converted %d rows in %s.%s to base money (rate %v); %d rows at ledger bound (verify: may include pre-existing bound values)",
+		converted, tableName, columnName, rate, atBound))
+	return nil
+}
+
+func countMoneyColumnAtBound(db *gorm.DB, dbType common.DatabaseType, tableName, columnName, minMoney, maxMoney string) (int64, error) {
+	var quote string
+	switch dbType {
+	case common.DatabaseTypeMySQL:
+		quote = "`"
+	case common.DatabaseTypePostgreSQL, common.DatabaseTypeSQLite:
+		quote = `"`
+	default:
+		return 0, fmt.Errorf("unsupported database type %s", dbType)
+	}
+	var count int64
+	if err := db.Table(tableName).
+		Where(fmt.Sprintf("%s%s%s = %s OR %s%s%s = %s", quote, columnName, quote, maxMoney, quote, columnName, quote, minMoney)).
+		Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func migrateClickHouseMoneyColumn() error {
+	if LOG_DB == nil {
+		return fmt.Errorf("ClickHouse money ledger migration requires LOG_DB to be initialized")
+	}
+	if err := ensureMoneyLedgerMigrationTable(); err != nil {
+		return err
+	}
+	rate := operation_setting.GetBillingRate()
+	tableName := "logs"
+	columnName := "quota"
+	converted, err := hasMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName)
+	if err != nil {
+		return fmt.Errorf("ClickHouse money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
+	}
+	database := clickHouseLogDatabaseName()
 	var colType string
-	if err := LOG_DB.Raw(`SELECT type FROM system.columns WHERE table = 'logs' AND name = 'quota'`).Scan(&colType).Error; err != nil {
-		common.SysLog(common.LogText("Warning: failed to query ClickHouse logs.quota type: %v", err))
-		return
+	if err := LOG_DB.Raw(`SELECT type FROM system.columns WHERE database = ? AND table = 'logs' AND name = 'quota'`, database).Scan(&colType).Error; err != nil {
+		if converted {
+			common.SysLog(common.LogText("Warning: failed to query ClickHouse logs.quota type: %v", err))
+			return nil
+		}
+		return fmt.Errorf("ClickHouse money ledger migration: failed to query logs.quota type: %w (backup advised)", err)
 	}
 	normalized := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(colType)), " ", "")
+	if colType == "" {
+		common.SysLog(common.LogText("Warning: ClickHouse logs.quota not found in database %s; skipping (created by DDL)", database))
+		return nil
+	}
+	if normalized == "decimal(24,8)" && converted {
+		return nil
+	}
+	var rows int64
+	if err := LOG_DB.Raw("SELECT count() FROM logs").Scan(&rows).Error; err != nil {
+		return fmt.Errorf("ClickHouse money ledger migration: %w (backup advised)", err)
+	}
+	if rows == 0 {
+		// Empty table: nothing to scale. Align the type and record it.
+		if normalized != "decimal(24,8)" {
+			if err := LOG_DB.Exec(`ALTER TABLE logs MODIFY COLUMN quota Decimal(24,8) DEFAULT 0`).Error; err != nil {
+				common.SysLog(common.LogText("Warning: failed to align empty ClickHouse logs.quota to Decimal(24,8): %v", err))
+			}
+		}
+		if err := recordMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName, rate); err != nil {
+			return fmt.Errorf("ClickHouse money ledger migration: %w (backup advised)", err)
+		}
+		return nil
+	}
 	if normalized == "decimal(24,8)" {
-		return
+		// Fail closed: decimal with data but no record may hold unconverted
+		// quota units from an earlier incomplete migration.
+		return moneyLedgerBlockedError(moneyLedgerLogDB, tableName, columnName, rows, rate)
 	}
+	if converted {
+		// Values already base money; align the type only.
+		if err := LOG_DB.Exec(`ALTER TABLE logs MODIFY COLUMN quota Decimal(24,8) DEFAULT 0`).Error; err != nil {
+			common.SysLog(common.LogText("Warning: failed to align converted ClickHouse logs.quota to Decimal(24,8): %v", err))
+		}
+		return nil
+	}
+	if !strings.HasPrefix(normalized, "int") && !strings.HasPrefix(normalized, "uint") {
+		return fmt.Errorf("ClickHouse money ledger migration blocked: logs.quota uses unsupported type %s; convert manually to base money and record, or restore the pre-ledger backup", colType)
+	}
+	// MODIFY first (writing fractional money into the old integer column
+	// would truncate), then scale with a synchronous mutation. The record is
+	// written only after the mutation succeeds, so a crash fails closed.
 	if err := LOG_DB.Exec(`ALTER TABLE logs MODIFY COLUMN quota Decimal(24,8) DEFAULT 0`).Error; err != nil {
-		common.SysLog(common.LogText("Warning: failed to migrate ClickHouse logs.quota to Decimal(24,8): %v", err))
-	} else {
-		common.SysLog(common.LogText("Successfully migrated ClickHouse logs.quota to Decimal(24,8)"))
+		return fmt.Errorf("ClickHouse money ledger migration: failed to modify logs.quota type: %w (backup advised)", err)
 	}
+	rawExpr := fmt.Sprintf("quota / %v * ?", moneyLedgerLegacyUnitsPerUSD)
+	maxMoney := common.MaxMoney.String()
+	minMoney := common.MinMoney.String()
+	updateSQL := fmt.Sprintf(`ALTER TABLE logs UPDATE quota = CAST(if(%[1]s > %[2]s, %[2]s, if(%[1]s < %[3]s, %[3]s, round(%[1]s, 8))), 'Decimal(24,8)') WHERE quota <> 0 SETTINGS mutations_sync = 1`, rawExpr, maxMoney, minMoney)
+	if err := LOG_DB.Exec(updateSQL, rate).Error; err != nil {
+		return fmt.Errorf("ClickHouse money ledger migration: failed to convert logs.quota values (rate %v): %w (backup advised)", rate, err)
+	}
+	if err := recordMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName, rate); err != nil {
+		return fmt.Errorf("ClickHouse money ledger migration: %w (backup advised; values were converted but the record write failed, refusing to continue)", err)
+	}
+	common.SysLog(common.LogText("Successfully migrated ClickHouse logs.quota to Decimal(24,8) (rate %v)", rate))
+	return nil
+}
+
+// clickHouseLogDatabaseName resolves the log database name from LOG_SQL_DSN
+// so system.columns lookups never match a same-named table in another
+// database on the shared ClickHouse instance.
+func clickHouseLogDatabaseName() string {
+	dsn := strings.TrimSpace(os.Getenv("LOG_SQL_DSN"))
+	if dsn == "" {
+		return "default"
+	}
+	parsed, err := url.Parse(normalizeClickHouseDSN(dsn))
+	if err != nil {
+		return "default"
+	}
+	if name := strings.Trim(parsed.Path, "/"); name != "" {
+		return name
+	}
+	if name := strings.TrimSpace(parsed.Query().Get("database")); name != "" {
+		return name
+	}
+	return "default"
 }
 
 func closeDB(db *gorm.DB) error {

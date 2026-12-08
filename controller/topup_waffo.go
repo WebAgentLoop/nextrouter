@@ -231,6 +231,7 @@ func RequestWaffoPay(c *gin.Context) {
 		UserId:          id,
 		Amount:          decimal.NewFromInt(amount),
 		Money:           decimal.NewFromFloat(payMoney),
+		BillingRate:     operation_setting.GetBillingRate(),
 		TradeNo:         merchantOrderId,
 		PaymentMethod:   model.PaymentMethodWaffo,
 		PaymentProvider: model.PaymentProviderWaffo,

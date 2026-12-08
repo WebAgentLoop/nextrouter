@@ -121,8 +121,22 @@ func taskIsSubscription(task *model.Task) bool {
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还（本位币）。
 func taskAdjustFunding(task *model.Task, delta decimal.Decimal) error {
 	if taskIsSubscription(task) {
-		_, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, delta)
-		return err
+		applied, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, delta)
+		if err != nil {
+			return err
+		}
+		// Positive overruns cap at the remaining allowance (see
+		// model/subscription.go SettleUserSubscriptionDelta): charge the
+		// uncovered remainder to the wallet instead of silently under-billing.
+		if delta.GreaterThan(decimal.Zero) && applied.LessThan(delta) {
+			uncovered := delta.Sub(applied)
+			common.SysLog(common.LogText("task subscription settlement capped, falling back to wallet task=%s subscription_id=%d applied=%s uncovered=%s", task.TaskID, task.PrivateData.SubscriptionId, applied.StringFixed(8), uncovered.StringFixed(8)))
+			if err := model.DecreaseUserQuota(task.UserId, uncovered, false); err != nil {
+				common.SysError(common.LogText("task subscription settlement wallet fallback failed task=%s subscription_id=%d uncovered=%s: %s", task.TaskID, task.PrivateData.SubscriptionId, uncovered.StringFixed(8), err.Error()))
+				return err
+			}
+		}
+		return nil
 	}
 	if delta.GreaterThan(decimal.Zero) {
 		return model.DecreaseUserQuota(task.UserId, delta, false)

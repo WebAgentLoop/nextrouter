@@ -346,6 +346,7 @@ func RequestEpay(c *gin.Context) {
 		UserId:          id,
 		Amount:          decimal.NewFromInt(amount),
 		Money:           decimal.NewFromFloat(payMoney),
+		BillingRate:     operation_setting.GetBillingRate(),
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
 		PaymentProvider: model.PaymentProviderEpay,

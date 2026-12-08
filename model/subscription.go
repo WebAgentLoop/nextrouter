@@ -1607,7 +1607,7 @@ func SettleUserSubscriptionDelta(userSubscriptionId int, delta decimal.Decimal) 
 		return decimal.Zero, err
 	}
 	if delta.GreaterThan(decimal.Zero) && applied.LessThan(delta) {
-		common.SysLog(common.LogText("subscription %d exhausted at settlement, %s money of the final delta uncovered", userSubscriptionId, delta.Sub(applied).String()))
+		common.SysLog(common.LogText("subscription %d exhausted at settlement, applied=%s uncovered=%s of delta=%s", userSubscriptionId, applied.StringFixed(8), delta.Sub(applied).StringFixed(8), delta.StringFixed(8)))
 	}
 	return applied, nil
 }

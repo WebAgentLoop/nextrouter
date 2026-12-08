@@ -24,9 +24,8 @@ import type {
   ProcessedChartData,
   ProcessedUserChartData,
 } from '@/features/dashboard/types'
-import { quotaUnitsToDollars } from '@/lib/format'
+import { formatMoneyDirect } from '@/lib/currency'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
-import { useSystemConfigStore } from '@/stores/system-config-store'
 
 type TFunction = (key: string) => string
 type TooltipLineItem = {
@@ -51,21 +50,15 @@ export function getDashboardChartColors(domainLength: number): string[] {
   )
 }
 
-function quotaToMoney(rawQuota: number): number {
-  return quotaUnitsToDollars(rawQuota)
-}
-
-function renderQuotaCompat(rawQuota: number, digits = 4): string {
-  const symbol =
-    useSystemConfigStore.getState().config.currency?.baseCurrencySymbol?.trim() ||
-    '$'
-  const value = quotaToMoney(rawQuota)
-  const fixed = value.toFixed(digits)
-  if (Number.parseFloat(fixed) === 0 && rawQuota > 0 && value > 0) {
-    return symbol + Math.pow(10, -digits).toFixed(digits)
-  }
-  // Phase 4a direct display; keep fixed digits for chart tooltips.
-  return symbol + fixed
+/**
+ * Render a ledger base-money amount for chart tooltips and totals.
+ * Single-track ledger: values are already base money (decimal(24,8)),
+ * so display reuses `formatMoneyDirect` (8dp trim + base symbol) instead of
+ * a local symbol/fixed-digits formatter.
+ */
+function renderQuotaCompat(rawQuota: number): string {
+  if (!Number.isFinite(rawQuota)) return '-'
+  return formatMoneyDirect(rawQuota)
 }
 
 /**
@@ -82,8 +75,8 @@ export function processChartData(
 
   const formatInt = (value: number) =>
     Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value)
-  const formatQuotaValue = (value: number) => renderQuotaCompat(value, 4)
-  const formatQuotaTotal = (value: number) => renderQuotaCompat(value, 2)
+  const formatQuotaValue = (value: number) => renderQuotaCompat(value)
+  const formatQuotaTotal = (value: number) => renderQuotaCompat(value)
 
   const MAX_TOOLTIP_MODELS = 15
   const isOtherTooltipKey = (key: string) =>
@@ -321,7 +314,7 @@ export function processChartData(
     }))
     .sort((a, b) => b.value - a.value)
 
-  // Stacked bar: model quota distribution (quota -> USD)
+  // Stacked bar: model quota distribution (base money direct)
   const lineValues: Array<{
     Time: string
     Model: string
@@ -334,9 +327,9 @@ export function processChartData(
     let timeData = sortedModels.map((model) => {
       const stats = timeModelMap.get(time)?.get(model)
       const rawQuota = Number(stats?.quota) || 0
-      const money = rawQuota ? quotaToMoney(rawQuota) : 0
-      // Match legacy frontend getQuotaWithUnit(..., 4)
-      const usage = money ? Number(money.toFixed(4)) : 0
+      // Base money direct: keep ledger precision (8dp) for chart geometry.
+      const money = rawQuota
+      const usage = money ? Number(money.toFixed(8)) : 0
       return {
         Time: time,
         Model: model,
@@ -372,14 +365,15 @@ export function processChartData(
     sortedModels.forEach((model) => {
       const stats = modelMap?.get(model)
       const rawQuota = Number(stats?.quota) || 0
-      const money = rawQuota ? quotaToMoney(rawQuota) : 0
-      const usage = money ? Number(money.toFixed(4)) : 0
+      // Base money direct: keep ledger precision (8dp) for chart geometry.
+      const money = rawQuota
+      const usage = money ? Number(money.toFixed(8)) : 0
       timeSum += rawQuota
       const key = topAreaModels.has(model) ? model : otherLabel
       const prev = buckets.get(key) || { rawQuota: 0, usage: 0 }
       buckets.set(key, {
         rawQuota: prev.rawQuota + rawQuota,
-        usage: Number((prev.usage + usage).toFixed(4)),
+        usage: Number((prev.usage + usage).toFixed(8)),
       })
     })
     for (const [model, vals] of buckets) {
@@ -715,7 +709,7 @@ export function processUserChartData(
 ): ProcessedUserChartData {
   const tt: TFunction = t ?? ((x) => x)
 
-  const formatVal = (raw: number) => renderQuotaCompat(raw, 2)
+  const formatVal = (raw: number) => renderQuotaCompat(raw)
 
   const emptyResult: ProcessedUserChartData = {
     spec_user_rank: {
@@ -769,7 +763,8 @@ export function processUserChartData(
   const rankValues = sorted.slice(0, limit).map(([username, quota]) => ({
     User: username,
     rawQuota: quota,
-    Usage: Number(quotaToMoney(quota).toFixed(4)),
+    // Base money direct: keep ledger precision (8dp) for chart geometry.
+    Usage: Number(quota.toFixed(8)),
   }))
 
   const userColorMap = topUsers.reduce<Record<string, string>>(
@@ -814,7 +809,8 @@ export function processUserChartData(
         Time: time,
         User: user,
         rawQuota: q,
-        Usage: Number(quotaToMoney(q).toFixed(4)),
+        // Base money direct: keep ledger precision (8dp) for chart geometry.
+        Usage: Number(q.toFixed(8)),
       })
     })
   })

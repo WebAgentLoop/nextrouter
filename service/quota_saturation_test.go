@@ -47,9 +47,13 @@ func TestAttachQuotaSaturationNestsUnderAdminInfo(t *testing.T) {
 }
 
 func TestCalcViolationFeeQuotaSaturates(t *testing.T) {
-	// Single-track: violation fee money saturates at MaxMoney.
+	// Single-track: an oversized violation fee fails closed (returns Zero,
+	// never a saturated MaxMoney) so it is never charged.
 	m := calcViolationFeeMoney(1e20, 1, 1)
-	require.True(t, m.Equal(common.MaxMoney) || m.GreaterThan(decimal.Zero))
+	require.True(t, m.IsZero(), "oversized fee must not be charged, got %s", m)
+	// Ordinary fees still convert half-away 8dp.
+	m = calcViolationFeeMoney(0.01, 1, 7.2)
+	require.True(t, decimal.RequireFromString("0.072").Equal(m), "fee = %s", m)
 }
 
 func TestCalcOpenRouterCacheCreateTokensDoesNotWrap(t *testing.T) {

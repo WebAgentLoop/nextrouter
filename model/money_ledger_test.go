@@ -9,12 +9,16 @@ package model
 
 import (
 	"math"
+	"path/filepath"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func mustLedgerDecimal(t *testing.T, s string) decimal.Decimal {
@@ -84,6 +88,161 @@ func TestMoneyLedger(t *testing.T) {
 		require.NoError(t, common.ValidateMoney(common.MinMoney))
 		require.Error(t, common.ValidateMoney(common.MaxMoney.Add(mustLedgerDecimal(t, "0.00000001"))))
 		require.Error(t, common.ValidateMoney(common.MinMoney.Sub(mustLedgerDecimal(t, "0.00000001"))))
+	})
+
+	// SQLite boot-level migration: fresh boots record every column, legacy
+	// int columns convert once (money = quota/500000*rate) and stay stable,
+	// ambiguous decimal-with-data blocks startup instead of re-scaling.
+	t.Run("sqlite boot migration", func(t *testing.T) {
+		setupBootDB := func(t *testing.T, schema func(db *gorm.DB)) {
+			t.Helper()
+			dir := t.TempDir()
+			sqlitePath := filepath.Join(dir, "boot.db")
+			if schema != nil {
+				seed, err := gorm.Open(sqlite.Open(sqlitePath), &gorm.Config{})
+				require.NoError(t, err)
+				schema(seed)
+				sqlDB, err := seed.DB()
+				require.NoError(t, err)
+				require.NoError(t, sqlDB.Close())
+			}
+			oldDB, oldLogDB := DB, LOG_DB
+			oldSQLitePath := common.SQLitePath
+			oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
+			oldMaster := common.IsMasterNode
+			oldRate := operation_setting.GetGeneralSetting().BillingRate
+			t.Setenv("SQL_DSN", "")
+			t.Setenv("LOG_SQL_DSN", "")
+			common.SQLitePath = sqlitePath
+			// The test binary never calls common.InitEnv, so IsMasterNode is
+			// the false zero value; boot the harness as the master node or
+			// InitDB skips migrations entirely.
+			common.IsMasterNode = true
+			operation_setting.GetGeneralSetting().BillingRate = 7.2
+			t.Cleanup(func() {
+				if DB != nil && DB != oldDB {
+					if sqlDB, err := DB.DB(); err == nil {
+						_ = sqlDB.Close()
+					}
+				}
+				if LOG_DB != nil && LOG_DB != DB && LOG_DB != oldLogDB {
+					if sqlDB, err := LOG_DB.DB(); err == nil {
+						_ = sqlDB.Close()
+					}
+				}
+				DB, LOG_DB = oldDB, oldLogDB
+				common.SQLitePath = oldSQLitePath
+				common.SetDatabaseTypes(oldMain, oldLog)
+				common.IsMasterNode = oldMaster
+				operation_setting.GetGeneralSetting().BillingRate = oldRate
+			})
+		}
+		bootTwice := func(t *testing.T) {
+			t.Helper()
+			require.NoError(t, InitDB())
+			require.NoError(t, InitLogDB())
+			require.NoError(t, InitDB())
+			require.NoError(t, InitLogDB())
+		}
+		moneyOf := func(t *testing.T, table, column string, id int) decimal.Decimal {
+			t.Helper()
+			var value decimal.Decimal
+			require.NoError(t, DB.Table(table).Where("id = ?", id).Select(column).Scan(&value).Error)
+			return value
+		}
+
+		t.Run("resolves real table names", func(t *testing.T) {
+			setupBootDB(t, nil)
+			name, err := moneyLedgerTableName(DB, &QuotaData{})
+			require.NoError(t, err)
+			require.Equal(t, "quota_data", name)
+			name, err = moneyLedgerTableName(DB, &Midjourney{})
+			require.NoError(t, err)
+			require.Equal(t, "midjourneys", name)
+		})
+
+		t.Run("fresh boots twice and records every column", func(t *testing.T) {
+			setupBootDB(t, nil)
+			bootTwice(t)
+			var count int64
+			require.NoError(t, DB.Model(&MoneyLedgerMigration{}).Count(&count).Error)
+			require.Equal(t, int64(len(moneyLedgerDecimalColumns)), count)
+		})
+
+		t.Run("legacy ints convert once and stay stable", func(t *testing.T) {
+			setupBootDB(t, func(db *gorm.DB) {
+				statements := []string{
+					`CREATE TABLE users (id integer primary key, username varchar(20), password varchar(128) NOT NULL DEFAULT '', quota bigint, used_quota bigint, aff_quota bigint, aff_history bigint)`,
+					`INSERT INTO users (id, quota, used_quota, aff_quota, aff_history) VALUES (1, 500000, 1000000, 0, -500000), (2, 1000000000000000, -1000000000000000, 0, 0)`,
+					`CREATE TABLE tokens (id integer primary key, remain_quota integer, used_quota integer)`,
+					`INSERT INTO tokens (id, remain_quota, used_quota) VALUES (1, 500000, 0)`,
+					`CREATE TABLE quota_data (id integer primary key, quota integer)`,
+					`INSERT INTO quota_data (id, quota) VALUES (1, 250000)`,
+					`CREATE TABLE logs (id integer primary key, quota bigint)`,
+					`INSERT INTO logs (id, quota) VALUES (1, 500000)`,
+					`CREATE TABLE checkins (id integer primary key, user_id integer NOT NULL DEFAULT 0, checkin_date varchar(10) NOT NULL DEFAULT '', quota_awarded integer)`,
+					`INSERT INTO checkins (id, quota_awarded) VALUES (1, 1000000)`,
+					`CREATE TABLE subscription_plans (id integer primary key, title varchar(128) NOT NULL DEFAULT '', price_amount decimal(10,6) NOT NULL DEFAULT 0, total_amount bigint NOT NULL DEFAULT 0)`,
+					`INSERT INTO subscription_plans (id, price_amount, total_amount) VALUES (1, 9.99, 1000000)`,
+					`CREATE TABLE top_ups (id integer primary key, amount bigint, money real)`,
+					`INSERT INTO top_ups (id, amount, money) VALUES (1, 500000, 5.5)`,
+					`CREATE TABLE redemptions (id integer primary key, quota integer)`,
+					`INSERT INTO redemptions (id, quota) VALUES (1, -500000)`,
+					`CREATE TABLE channels (id integer primary key, ` + "`key`" + ` varchar(255) NOT NULL DEFAULT '', used_quota bigint)`,
+					`INSERT INTO channels (id, used_quota) VALUES (1, 500000)`,
+					`CREATE TABLE tasks (id integer primary key, quota integer)`,
+					`INSERT INTO tasks (id, quota) VALUES (1, 1)`,
+					`CREATE TABLE midjourneys (id integer primary key, quota integer)`,
+					`INSERT INTO midjourneys (id, quota) VALUES (1, 500000)`,
+					`CREATE TABLE subscription_orders (id integer primary key, money real)`,
+					`INSERT INTO subscription_orders (id, money) VALUES (1, 12.5)`,
+					`CREATE TABLE user_subscriptions (id integer primary key, amount_total bigint, amount_used bigint)`,
+					`INSERT INTO user_subscriptions (id, amount_total, amount_used) VALUES (1, 500000, 250000)`,
+					`CREATE TABLE subscription_pre_consume_records (id integer primary key, pre_consumed bigint)`,
+					`INSERT INTO subscription_pre_consume_records (id, pre_consumed) VALUES (1, 500000)`,
+				}
+				for _, stmt := range statements {
+					require.NoError(t, db.Exec(stmt).Error, stmt)
+				}
+			})
+			bootTwice(t)
+			// rate snapshot is 7.2 in this harness.
+			require.True(t, mustLedgerDecimal(t, "7.2").Equal(moneyOf(t, "users", "quota", 1)), "users.quota")
+			require.True(t, mustLedgerDecimal(t, "14.4").Equal(moneyOf(t, "users", "used_quota", 1)), "users.used_quota")
+			require.True(t, decimal.Zero.Equal(moneyOf(t, "users", "aff_quota", 1)), "users.aff_quota")
+			require.True(t, mustLedgerDecimal(t, "-7.2").Equal(moneyOf(t, "users", "aff_history", 1)), "users.aff_history")
+			// Overflow saturates at the ledger bound; SQLite REAL cannot hold
+			// the 8dp bound exactly, so the audit asserts the bound floor.
+			require.True(t, moneyOf(t, "users", "quota", 2).GreaterThanOrEqual(decimal.NewFromInt(999999999)), "clamp overflow, got %s", moneyOf(t, "users", "quota", 2))
+			require.True(t, moneyOf(t, "users", "used_quota", 2).LessThanOrEqual(decimal.NewFromInt(-999999999)), "clamp underflow, got %s", moneyOf(t, "users", "used_quota", 2))
+			require.True(t, mustLedgerDecimal(t, "7.2").Equal(moneyOf(t, "tokens", "remain_quota", 1)), "tokens.remain_quota")
+			require.True(t, decimal.Zero.Equal(moneyOf(t, "tokens", "used_quota", 1)), "tokens.used_quota stays zero")
+			require.True(t, mustLedgerDecimal(t, "3.6").Equal(moneyOf(t, "quota_data", "quota", 1)), "quota_data.quota (wrong name quota_datas must not skip this)")
+			require.True(t, mustLedgerDecimal(t, "7.2").Equal(moneyOf(t, "logs", "quota", 1)), "logs.quota")
+			require.True(t, mustLedgerDecimal(t, "14.4").Equal(moneyOf(t, "checkins", "quota_awarded", 1)), "checkins.quota_awarded")
+			require.True(t, mustLedgerDecimal(t, "9.99").Equal(moneyOf(t, "subscription_plans", "price_amount", 1)), "price_amount is display money, preserved")
+			require.True(t, mustLedgerDecimal(t, "14.4").Equal(moneyOf(t, "subscription_plans", "total_amount", 1)), "subscription_plans.total_amount")
+			require.True(t, decimal.NewFromInt(500000).Equal(moneyOf(t, "top_ups", "amount", 1)), "top_ups.amount preserved (mixed legacy semantics)")
+			require.True(t, mustLedgerDecimal(t, "5.5").Equal(moneyOf(t, "top_ups", "money", 1)), "top_ups.money preserved")
+			require.True(t, mustLedgerDecimal(t, "-7.2").Equal(moneyOf(t, "redemptions", "quota", 1)), "redemptions.quota")
+			require.True(t, mustLedgerDecimal(t, "7.2").Equal(moneyOf(t, "channels", "used_quota", 1)), "channels.used_quota")
+			require.True(t, mustLedgerDecimal(t, "0.0000144").Equal(moneyOf(t, "tasks", "quota", 1)), "tasks.quota")
+			require.True(t, mustLedgerDecimal(t, "7.2").Equal(moneyOf(t, "midjourneys", "quota", 1)), "midjourneys.quota (wrong name midjourneies must not skip this)")
+			require.True(t, mustLedgerDecimal(t, "12.5").Equal(moneyOf(t, "subscription_orders", "money", 1)), "subscription_orders.money preserved")
+			require.True(t, mustLedgerDecimal(t, "7.2").Equal(moneyOf(t, "user_subscriptions", "amount_total", 1)), "user_subscriptions.amount_total")
+			require.True(t, mustLedgerDecimal(t, "3.6").Equal(moneyOf(t, "user_subscriptions", "amount_used", 1)), "user_subscriptions.amount_used")
+			require.True(t, mustLedgerDecimal(t, "7.2").Equal(moneyOf(t, "subscription_pre_consume_records", "pre_consumed", 1)), "pre_consumed")
+		})
+
+		t.Run("decimal with data but no record blocks startup", func(t *testing.T) {
+			setupBootDB(t, func(db *gorm.DB) {
+				require.NoError(t, db.Exec(`CREATE TABLE users (id integer primary key, quota decimal(24,8) DEFAULT 0, used_quota decimal(24,8) DEFAULT 0, aff_quota decimal(24,8) DEFAULT 0, aff_history decimal(24,8) DEFAULT 0)`).Error)
+				require.NoError(t, db.Exec(`INSERT INTO users (id, quota) VALUES (1, 500000)`).Error)
+			})
+			err := InitDB()
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "blocked")
+		})
 	})
 
 	t.Run("legacy migration quota to base money", func(t *testing.T) {

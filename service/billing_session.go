@@ -60,6 +60,20 @@ func (s *BillingSession) Settle(actualMoney decimal.Decimal) error {
 		if err := s.funding.Settle(delta); err != nil {
 			return err
 		}
+		// Subscription settlement caps a positive delta at the remaining
+		// allowance and reports only the applied part
+		// (model/subscription.go SettleUserSubscriptionDelta). The uncovered
+		// remainder must not be silently dropped: charge it to the wallet so
+		// funding and token stay consistent, and fail loudly if the wallet
+		// cannot cover it.
+		if sub, ok := s.funding.(*SubscriptionFunding); ok && delta.GreaterThan(decimal.Zero) && sub.settledDelta.LessThan(delta) {
+			uncovered := delta.Sub(sub.settledDelta)
+			common.SysLog(common.LogText("subscription settlement capped, falling back to wallet user_id=%d subscription_id=%d applied=%s uncovered=%s delta=%s", s.relayInfo.UserId, sub.subscriptionId, sub.settledDelta.StringFixed(8), uncovered.StringFixed(8), delta.StringFixed(8)))
+			if err := model.DecreaseUserQuota(s.relayInfo.UserId, uncovered, false); err != nil {
+				common.SysError(common.LogText("subscription settlement wallet fallback failed user_id=%d subscription_id=%d uncovered=%s: %s", s.relayInfo.UserId, sub.subscriptionId, uncovered.StringFixed(8), err.Error()))
+				return err
+			}
+		}
 		s.fundingSettled = true
 	}
 	// 2) 调整令牌额度

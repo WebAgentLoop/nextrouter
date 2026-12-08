@@ -280,9 +280,22 @@ export type BillingSettings = {
   'quota_setting.enable_free_model_pre_consume': boolean
   'quota_setting.trust_quota_usd': number
   'quota_setting.pre_consume_multiplier': number
+  /**
+   * @deprecated Frozen legacy display compat (read-only). The single-track
+   * ledger settles in base money; the UI never writes this key back.
+   */
   USDExchangeRate: number
+  /**
+   * @deprecated Frozen legacy display compat (read-only). Balances ignore it.
+   */
   'general_setting.quota_display_type': string
+  /**
+   * @deprecated Frozen legacy display compat (read-only).
+   */
   'general_setting.custom_currency_symbol': string
+  /**
+   * @deprecated Frozen legacy display compat (read-only).
+   */
   'general_setting.custom_currency_exchange_rate': number
   'general_setting.base_currency_symbol': string
   'general_setting.billing_rate': number

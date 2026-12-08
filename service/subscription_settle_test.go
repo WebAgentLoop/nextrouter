@@ -302,3 +302,22 @@ func TestRecalculateTaskQuota_SubscriptionOverrunCapsPlan(t *testing.T) {
 	assert.Equal(t, model.LogTypeConsume, log.Type)
 	assert.True(t, decimal.NewFromInt(150).Equal(log.Quota), "log quota = %s", log.Quota)
 }
+
+func TestSubscriptionFundingPreConsumeHonorsTarget(t *testing.T) {
+	setupSubscriptionSettleTables(t)
+
+	const userID = 905
+	seedUser(t, userID, 0)
+	sub := seedSubscriptionPlanAndInstance(t, userID, decimal.NewFromInt(1000), decimal.Zero, true, time.Hour)
+
+	// The construction-time snapshot (5) is stale: the caller target (40) wins.
+	funding := &SubscriptionFunding{requestId: "req-funding-target-1", userId: userID, modelName: "test-model", amount: decimal.NewFromInt(5)}
+	require.NoError(t, funding.PreConsume(decimal.NewFromInt(40)))
+	assert.True(t, decimal.NewFromInt(40).Equal(funding.preConsumed), "preConsumed = %s", funding.preConsumed)
+	assert.True(t, decimal.NewFromInt(40).Equal(getSubscriptionUsedMoney(t, sub.Id)), "used = %s", getSubscriptionUsedMoney(t, sub.Id))
+
+	// A non-positive target keeps the construction default (7).
+	fundingDefault := &SubscriptionFunding{requestId: "req-funding-target-2", userId: userID, modelName: "test-model", amount: decimal.NewFromInt(7)}
+	require.NoError(t, fundingDefault.PreConsume(decimal.Zero))
+	assert.True(t, decimal.NewFromInt(7).Equal(fundingDefault.preConsumed), "preConsumed = %s", fundingDefault.preConsumed)
+}
