@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,7 +35,7 @@ func setupFlowControllerTestDB(t *testing.T) {
 		ModelName: "gpt-a",
 		CreatedAt: 1100,
 		Count:     2,
-		Quota:     100,
+		Quota:     decimal.NewFromInt(100),
 		TokenUsed: 40,
 	}).Error)
 	require.NoError(t, model.DB.Create(&model.QuotaData{
@@ -47,7 +48,7 @@ func setupFlowControllerTestDB(t *testing.T) {
 		ModelName: "gpt-b",
 		CreatedAt: 1200,
 		Count:     1,
-		Quota:     70,
+		Quota:     decimal.NewFromInt(70),
 		TokenUsed: 30,
 	}).Error)
 }

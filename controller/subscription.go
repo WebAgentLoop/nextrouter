@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -152,11 +153,11 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan title cannot be empty")
 		return
 	}
-	if req.Plan.PriceAmount < 0 {
+	if req.Plan.PriceAmount.IsNegative() {
 		common.ApiErrorT(c, "Price cannot be negative")
 		return
 	}
-	if req.Plan.PriceAmount > 9999 {
+	if req.Plan.PriceAmount.GreaterThan(decimal.NewFromInt(9999)) {
 		common.ApiErrorT(c, "Price cannot exceed 9999")
 		return
 	}
@@ -180,7 +181,7 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Purchase limit cannot be negative")
 		return
 	}
-	if req.Plan.TotalAmount < 0 {
+	if req.Plan.TotalAmount.IsNegative() {
 		common.ApiErrorT(c, "Total quota cannot be negative")
 		return
 	}
@@ -231,11 +232,11 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Subscription plan title cannot be empty")
 		return
 	}
-	if req.Plan.PriceAmount < 0 {
+	if req.Plan.PriceAmount.IsNegative() {
 		common.ApiErrorT(c, "Price cannot be negative")
 		return
 	}
-	if req.Plan.PriceAmount > 9999 {
+	if req.Plan.PriceAmount.GreaterThan(decimal.NewFromInt(9999)) {
 		common.ApiErrorT(c, "Price cannot exceed 9999")
 		return
 	}
@@ -254,7 +255,7 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Purchase limit cannot be negative")
 		return
 	}
-	if req.Plan.TotalAmount < 0 {
+	if req.Plan.TotalAmount.IsNegative() {
 		common.ApiErrorT(c, "Total quota cannot be negative")
 		return
 	}

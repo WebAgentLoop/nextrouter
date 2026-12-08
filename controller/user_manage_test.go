@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
+	"github.com/shopspring/decimal"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -69,8 +70,9 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 			}
 		}
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{}, &model.Option{}))
 	require.NoError(t, logDB.AutoMigrate(&model.Log{}, &model.AuditLog{}))
+	require.NoError(t, model.EnsureLegacyAccessTokenRetireAt(time.Now().Unix()))
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
 		versionQuery = "SELECT sqlite_version()"
@@ -253,7 +255,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupManageUserTestDB(t)
-			user := model.User{Username: "quota-owner", Role: common.RoleCommonUser, Quota: 1000, AffCode: "quota-owner-aff"}
+			user := model.User{Username: "quota-owner", Role: common.RoleCommonUser, Quota: decimal.NewFromInt(1000), AffCode: "quota-owner-aff"}
 			require.NoError(t, db.Create(&user).Error)
 			createQuotaTestOperator(t, db, common.RoleRootUser)
 
@@ -261,7 +263,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			assert.Equal(t, http.StatusOK, recorder.Code)
 			require.Contains(t, recorder.Body.String(), `"success":true`)
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, tc.wantQuota, user.Quota)
+			assert.True(t, decimal.NewFromInt(int64(tc.wantQuota)).Equal(user.Quota), "quota %s want %d", user.Quota, tc.wantQuota)
 
 			logs, total, err := model.GetAllLogs(model.LogFilter{Type: model.LogTypeTopup}, 0, 20)
 			require.NoError(t, err)
@@ -286,9 +288,9 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			assert.Equal(t, tc.action, other.Op.Action)
 			params, err := common.Marshal(other.Op.Params)
 			require.NoError(t, err)
-			expectedParams := model.AuditFields{"target_user_id": user.Id, "target_username": user.Username, "mode": tc.mode, "requested_quota": tc.value, "from": 1000, "to": tc.wantQuota}
+			expectedParams := model.AuditFields{"target_user_id": user.Id, "target_username": user.Username, "mode": tc.mode, "requested_quota": decimal.NewFromInt(int64(tc.value)).String(), "from": decimal.NewFromInt(1000).String(), "to": decimal.NewFromInt(int64(tc.wantQuota)).String()}
 			if tc.mode != "override" {
-				expectedParams["quota"] = tc.value
+				expectedParams["quota"] = decimal.NewFromInt(int64(tc.value)).String()
 			}
 			expected, err := common.Marshal(expectedParams)
 			require.NoError(t, err)
@@ -331,7 +333,7 @@ func TestManageUserQuotaFailuresDoNotRecordTopup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupManageUserTestDB(t)
 			createQuotaTestOperator(t, db, common.RoleRootUser)
-			user := model.User{Username: "quota-owner", Role: common.RoleCommonUser, Quota: 1000}
+			user := model.User{Username: "quota-owner", Role: common.RoleCommonUser, Quota: decimal.NewFromInt(1000)}
 			require.NoError(t, db.Create(&user).Error)
 			if tc.failUpdate {
 				require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail_quota_update", func(tx *gorm.DB) {
@@ -343,7 +345,7 @@ func TestManageUserQuotaFailuresDoNotRecordTopup(t *testing.T) {
 			recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":%q,"value":%d}`, user.Id, tc.mode, tc.value))
 			assert.Contains(t, recorder.Body.String(), `"success":false`)
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, 1000, user.Quota)
+			assert.True(t, decimal.NewFromInt(1000).Equal(user.Quota), "quota %s", user.Quota)
 			var logCount, auditCount int64
 			require.NoError(t, model.LOG_DB.Model(&model.Log{}).Count(&logCount).Error)
 			require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Count(&auditCount).Error)
@@ -363,7 +365,7 @@ func TestManageUserQuotaFailuresDoNotRecordTopup(t *testing.T) {
 				reason = "database_error"
 			}
 			assert.Contains(t, string(params), `"failure_reason":"`+reason+`"`)
-			assert.Contains(t, string(params), fmt.Sprintf(`"requested_quota":%d`, tc.value))
+			assert.Contains(t, string(params), fmt.Sprintf(`"requested_quota":"%d"`, tc.value))
 		})
 	}
 }
@@ -373,7 +375,7 @@ func TestManageUserQuotaLogFailureKeepsSuccessfulAdjustment(t *testing.T) {
 		t.Run(failedTable, func(t *testing.T) {
 			db := setupManageUserTestDB(t)
 			createQuotaTestOperator(t, db, common.RoleRootUser)
-			user := model.User{Username: "quota-owner", Role: common.RoleCommonUser, Quota: 1000}
+			user := model.User{Username: "quota-owner", Role: common.RoleCommonUser, Quota: decimal.NewFromInt(1000)}
 			require.NoError(t, db.Create(&user).Error)
 			require.NoError(t, model.LOG_DB.Callback().Create().Before("gorm:create").Register("test:fail_quota_log", func(tx *gorm.DB) {
 				if tx.Statement.Table == failedTable {
@@ -383,7 +385,7 @@ func TestManageUserQuotaLogFailureKeepsSuccessfulAdjustment(t *testing.T) {
 			recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":"add","value":500}`, user.Id))
 			assert.Contains(t, recorder.Body.String(), `"success":true`)
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, 1500, user.Quota)
+			assert.True(t, decimal.NewFromInt(1500).Equal(user.Quota), "quota %s", user.Quota)
 			var logCount, auditCount int64
 			require.NoError(t, model.LOG_DB.Model(&model.Log{}).Count(&logCount).Error)
 			require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Count(&auditCount).Error)
@@ -411,16 +413,16 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 		{name: "peer_admin", mode: "add", value: 1, targetID: 1, targetRole: common.RoleAdminUser, operatorRole: common.RoleAdminUser, reason: "permission_denied"},
 		{name: "higher_role", mode: "override", value: 1, targetID: 1, targetRole: common.RoleRootUser, operatorRole: common.RoleAdminUser, reason: "permission_denied"},
 		{name: "read_error", mode: "add", value: 1, targetID: 1, failRead: true, reason: "database_error"},
-		{name: "add_overflow", mode: "add", before: common.MaxWalletQuota, value: 1, targetID: 1, reason: "quota_limit_exceeded"},
-		{name: "subtract_underflow", mode: "subtract", before: -common.MaxWalletQuota, value: 1, targetID: 1, reason: "quota_limit_exceeded"},
-		{name: "oversized_add", mode: "add", value: common.MaxWalletQuota + 1, targetID: 1, reason: "quota_limit_exceeded"},
-		{name: "oversized_subtract", mode: "subtract", value: common.MaxWalletQuota + 1, targetID: 1, reason: "quota_limit_exceeded"},
-		{name: "oversized_override", mode: "override", value: -common.MaxWalletQuota - 1, targetID: 1, reason: "quota_limit_exceeded"},
+		{name: "add_overflow", mode: "add", before: 999999999, value: 1, targetID: 1, reason: "quota_limit_exceeded"},
+		{name: "subtract_underflow", mode: "subtract", before: -999999999, value: 1, targetID: 1, reason: "quota_limit_exceeded"},
+		{name: "oversized_add", mode: "add", value: 1000000000, targetID: 1, reason: "quota_limit_exceeded"},
+		{name: "oversized_subtract", mode: "subtract", value: 1000000000, targetID: 1, reason: "quota_limit_exceeded"},
+		{name: "oversized_override", mode: "override", value: -1000000000, targetID: 1, reason: "quota_limit_exceeded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupManageUserTestDB(t)
 			createQuotaTestOperator(t, db, tc.operatorRole)
-			user := model.User{Id: 1, Username: "private-target-name", Role: tc.targetRole, Quota: tc.before}
+			user := model.User{Id: 1, Username: "private-target-name", Role: tc.targetRole, Quota: decimal.NewFromInt(int64(tc.before))}
 			require.NoError(t, db.Create(&user).Error)
 			if tc.deleted {
 				require.NoError(t, db.Delete(&user).Error)
@@ -447,14 +449,14 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 				require.NoError(t, db.Callback().Query().Remove("test:quota_read_error"))
 			}
 			require.NoError(t, db.Unscoped().First(&user, user.Id).Error)
-			assert.Equal(t, tc.before, user.Quota)
+			assert.True(t, decimal.NewFromInt(int64(tc.before)).Equal(user.Quota), "quota %s want %d", user.Quota, tc.before)
 			var audits []model.AuditLog
 			require.NoError(t, model.LOG_DB.Find(&audits).Error)
 			require.Len(t, audits, 1)
 			assert.False(t, audits[0].Success)
 			params, err := common.Marshal(audits[0].Other.Op.Params)
 			require.NoError(t, err)
-			expected, err := common.Marshal(model.AuditFields{"target_user_id": tc.targetID, "mode": tc.mode, "requested_quota": tc.value, "failure_reason": tc.reason})
+			expected, err := common.Marshal(model.AuditFields{"target_user_id": tc.targetID, "mode": tc.mode, "requested_quota": decimal.NewFromInt(int64(tc.value)).String(), "failure_reason": tc.reason})
 			require.NoError(t, err)
 			assert.JSONEq(t, string(expected), string(params))
 			assert.NotContains(t, audits[0].Content, user.Username)
@@ -468,7 +470,7 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 func TestManageUserQuotaMiddlewareKeepsOneOperationPerRequest(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	pat := "quota-middleware-test-token"
-	operator := model.User{Id: 9999, Username: "root-operator", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AuthVersion: 1, AccessToken: &pat, Quota: 1000}
+	operator := model.User{Id: 9999, Username: "root-operator", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AuthVersion: 1, AccessToken: &pat, Quota: decimal.NewFromInt(1000)}
 	require.NoError(t, db.Create(&operator).Error)
 	router := gin.New()
 	router.Use(middleware.RequestId(), middleware.AccessTokenAudit())
@@ -518,12 +520,12 @@ func TestManageUserQuotaMiddlewareKeepsOneOperationPerRequest(t *testing.T) {
 		}
 	}
 	require.NoError(t, db.First(&operator, operator.Id).Error)
-	assert.Equal(t, 1100, operator.Quota)
+	assert.True(t, decimal.NewFromInt(1100).Equal(operator.Quota), "quota %s", operator.Quota)
 }
 
 func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 	db := setupManageUserTestDB(t)
-	user := model.User{Username: "concurrent-quota", Quota: 1000}
+	user := model.User{Username: "concurrent-quota", Quota: decimal.NewFromInt(1000)}
 	require.NoError(t, db.Create(&user).Error)
 	var ready sync.WaitGroup
 	ready.Add(2)
@@ -542,7 +544,7 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 	results := make(chan result, 2)
 	for _, value := range []int{10, 20} {
 		go func(value int) {
-			adjustment, err := model.AdjustUserQuota(user.Id, common.RoleRootUser, "add", value)
+			adjustment, err := model.AdjustUserQuota(user.Id, common.RoleRootUser, "add", decimal.NewFromInt(int64(value)))
 			results <- result{adjustment, err, value}
 		}(value)
 	}
@@ -558,19 +560,19 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 			continue
 		}
 		require.NotNil(t, result.adjustment)
-		assert.Equal(t, result.value, result.adjustment.After-result.adjustment.Before)
+		assert.True(t, decimal.NewFromInt(int64(result.value)).Equal(result.adjustment.After.Sub(result.adjustment.Before)), "delta %s want %d", result.adjustment.After.Sub(result.adjustment.Before), result.value)
 		committed = append(committed, *result.adjustment)
 	}
 	require.NoError(t, db.Callback().Query().Remove("test:concurrent_quota_start"))
 	require.NotEmpty(t, committed)
-	sort.Slice(committed, func(i, j int) bool { return committed[i].Before < committed[j].Before })
-	balance := 1000
+	sort.Slice(committed, func(i, j int) bool { return committed[i].Before.LessThan(committed[j].Before) })
+	balance := decimal.NewFromInt(1000)
 	for _, adjustment := range committed {
-		assert.Equal(t, balance, adjustment.Before)
+		assert.True(t, balance.Equal(adjustment.Before), "before %s want %s", adjustment.Before, balance)
 		balance = adjustment.After
 	}
 	require.NoError(t, db.First(&user, user.Id).Error)
-	assert.Equal(t, balance, user.Quota)
+	assert.True(t, balance.Equal(user.Quota), "quota %s want %s", user.Quota, balance)
 }
 
 func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
@@ -582,7 +584,7 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 		{name: "add_preserves_reservations", mode: "add", before: 1000, cached: 900, value: 500, after: 1500, wantCached: 1400},
 		{name: "subtract_preserves_reservations", mode: "subtract", before: 1000, cached: 900, value: 500, after: 500, wantCached: 400},
 		{name: "override_preserves_reservations", mode: "override", before: 1000, cached: 900, value: 2000, after: 2000, wantCached: 1900},
-		{name: "large_odd_difference", mode: "override", before: common.MaxWalletQuota - 1, cached: common.MaxWalletQuota - 1, value: -common.MaxWalletQuota, after: -common.MaxWalletQuota, wantCached: -common.MaxWalletQuota},
+		{name: "large_odd_difference", mode: "override", before: 999999998, cached: 999999998, value: -999999999, after: -999999999, wantCached: -999999999},
 		{name: "rollback_does_not_change_cache", mode: "subtract", before: 1000, cached: 900, value: 500, after: 1000, wantCached: 900, failUpdate: true},
 		{name: "cache_error_keeps_committed_change", mode: "add", before: 1000, value: 500, after: 1500, failCache: true},
 		{name: "missing_cache_is_not_partially_created", mode: "add", before: 1000, value: 500, after: 1500, missingCache: true},
@@ -595,11 +597,11 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 			common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
 			common.RedisEnabled = true
 			t.Cleanup(func() { _ = common.RDB.Close(); common.RDB = oldRDB })
-			user := model.User{Username: "cached-quota", Quota: tc.before, AuthVersion: 1}
+			user := model.User{Username: "cached-quota", Quota: decimal.NewFromInt(int64(tc.before)), AuthVersion: 1}
 			require.NoError(t, db.Create(&user).Error)
 			cache, err := model.GetUserCache(user.Id)
 			require.NoError(t, err)
-			assert.Equal(t, tc.before, cache.Quota)
+			assert.True(t, decimal.NewFromInt(int64(tc.before)).Equal(cache.Quota), "cache quota %s want %d", cache.Quota, tc.before)
 			_, err = model.GetUserCache(operator.Id)
 			require.NoError(t, err)
 			keys := server.Keys()
@@ -611,7 +613,7 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 				}
 			}
 			require.NotEmpty(t, quotaKey)
-			server.HSet(quotaKey, "Quota", strconv.Itoa(tc.cached))
+			server.HSet(quotaKey, "Quota", strconv.FormatInt(common.MoneyToMinor(decimal.NewFromInt(int64(tc.cached))), 10))
 			if tc.missingCache {
 				server.Del(quotaKey)
 			}
@@ -628,16 +630,16 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 			recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"add_quota","mode":%q,"value":%d}`, user.Id, tc.mode, tc.value))
 			assert.Contains(t, recorder.Body.String(), fmt.Sprintf(`"success":%t`, !tc.failUpdate))
 			require.NoError(t, db.First(&user, user.Id).Error)
-			assert.Equal(t, tc.after, user.Quota)
+			assert.True(t, decimal.NewFromInt(int64(tc.after)).Equal(user.Quota), "quota %s want %d", user.Quota, tc.after)
 			if tc.missingCache {
 				// Log username lookup may hydrate the whole user after commit.
 				if server.Exists(quotaKey) {
 					assert.Equal(t, strconv.Itoa(user.Id), server.HGet(quotaKey, "Id"))
 					assert.NotEmpty(t, server.HGet(quotaKey, "CacheSchema"))
-					assert.Equal(t, strconv.Itoa(tc.after), server.HGet(quotaKey, "Quota"))
+					assert.Equal(t, strconv.FormatInt(common.MoneyToMinor(decimal.NewFromInt(int64(tc.after))), 10), server.HGet(quotaKey, "Quota"))
 				}
 			} else if !tc.failCache {
-				assert.Equal(t, strconv.Itoa(tc.wantCached), server.HGet(quotaKey, "Quota"))
+				assert.Equal(t, strconv.FormatInt(common.MoneyToMinor(decimal.NewFromInt(int64(tc.wantCached))), 10), server.HGet(quotaKey, "Quota"))
 			}
 		})
 	}

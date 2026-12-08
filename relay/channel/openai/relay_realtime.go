@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/shopspring/decimal"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
@@ -170,8 +171,8 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					return
 				}
 
-				// quota is what a response.done was charged.
-				quota := 0
+				// money is what a response.done was charged.
+				money := decimal.Zero
 				if realtimeEvent.Type == dto.RealtimeEventTypeResponseDone {
 					realtimeUsage := realtimeEvent.Response.Usage
 					if realtimeUsage != nil {
@@ -183,7 +184,7 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 						usage.InputTokenDetails.TextTokens += realtimeUsage.InputTokenDetails.TextTokens
 						usage.OutputTokenDetails.AudioTokens += realtimeUsage.OutputTokenDetails.AudioTokens
 						usage.OutputTokenDetails.TextTokens += realtimeUsage.OutputTokenDetails.TextTokens
-						quota, err = preConsumeUsage(c, info, usage, sumUsage)
+						money, err = preConsumeUsage(c, info, usage, sumUsage)
 						if err != nil {
 							errChan <- fmt.Errorf("error consume usage: %v", err)
 							return
@@ -204,7 +205,7 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 						localUsage.InputTokens += textToken + audioToken
 						localUsage.InputTokenDetails.TextTokens += textToken
 						localUsage.InputTokenDetails.AudioTokens += audioToken
-						quota, err = preConsumeUsage(c, info, localUsage, sumUsage)
+						money, err = preConsumeUsage(c, info, localUsage, sumUsage)
 						if err != nil {
 							errChan <- fmt.Errorf("error consume usage: %v", err)
 							return
@@ -242,7 +243,7 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					if realtimeEvent.Response != nil {
 						responseUsage = realtimeEvent.Response.Usage
 					}
-					plugins.ServerEvent(realtimeEvent.Type, message, responseUsage, quota)
+					plugins.ServerEvent(realtimeEvent.Type, message, responseUsage, money)
 				} else if err = writeClient(message); err != nil {
 					errChan <- fmt.Errorf("error writing to client: %v", err)
 					return
@@ -278,9 +279,9 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 	return nil, sumUsage
 }
 
-func preConsumeUsage(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.RealtimeUsage, totalUsage *dto.RealtimeUsage) (int, error) {
+func preConsumeUsage(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.RealtimeUsage, totalUsage *dto.RealtimeUsage) (decimal.Decimal, error) {
 	if usage == nil || totalUsage == nil {
-		return 0, fmt.Errorf("invalid usage pointer")
+		return decimal.Zero, fmt.Errorf("invalid usage pointer")
 	}
 
 	totalUsage.TotalTokens += usage.TotalTokens

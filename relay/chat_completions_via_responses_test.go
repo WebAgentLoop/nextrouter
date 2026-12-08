@@ -18,6 +18,7 @@ import (
 	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,12 +98,12 @@ func TestIsResponsesEventStreamContentType(t *testing.T) {
 func TestRecalcQuotaFromRatiosIgnoresInvalidMultipliers(t *testing.T) {
 	info := &relaycommon.RelayInfo{
 		PriceData: hosttypes.PriceData{
-			Quota: 100,
+			MoneyAmount: decimal.RequireFromString("0.0002"),
 		},
 	}
 	info.PriceData.AddOtherRatio("duration", 2)
 
-	quota, ok := recalcQuotaFromRatios(info, map[string]float64{
+	money, ok := recalcMoneyFromRatios(info, map[string]float64{
 		"duration": 3,
 		"zero":     0,
 		"negative": -1,
@@ -111,19 +112,19 @@ func TestRecalcQuotaFromRatiosIgnoresInvalidMultipliers(t *testing.T) {
 	})
 
 	require.True(t, ok)
-	assert.Equal(t, 150, quota)
+	require.True(t, decimal.RequireFromString("0.0003").Equal(money), "money = %s", money)
 	assert.True(t, info.PriceData.HasOtherRatio("duration"))
 }
 
 func TestRecalcQuotaFromRatiosRejectsAllInvalidAdjustedRatios(t *testing.T) {
 	info := &relaycommon.RelayInfo{
 		PriceData: hosttypes.PriceData{
-			Quota: 100,
+			MoneyAmount: decimal.RequireFromString("0.0002"),
 		},
 	}
 	info.PriceData.AddOtherRatio("duration", 2)
 
-	quota, ok := recalcQuotaFromRatios(info, map[string]float64{
+	money, ok := recalcMoneyFromRatios(info, map[string]float64{
 		"zero":     0,
 		"negative": -1,
 		"nan":      math.NaN(),
@@ -131,7 +132,7 @@ func TestRecalcQuotaFromRatiosRejectsAllInvalidAdjustedRatios(t *testing.T) {
 	})
 
 	require.False(t, ok)
-	assert.Equal(t, 0, quota)
+	require.True(t, decimal.Zero.Equal(money), "money = %s", money)
 	assert.True(t, info.PriceData.HasOtherRatio("duration"))
 }
 

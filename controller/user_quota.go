@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -48,7 +49,7 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 		switch {
 		case errors.Is(err, model.ErrInvalidUserQuotaAdjustment):
 			params["failure_reason"] = "invalid_parameters"
-			if (req.Mode == "add" || req.Mode == "subtract") && req.Value <= 0 {
+			if (req.Mode == "add" || req.Mode == "subtract") && req.Value.LessThanOrEqual(decimal.Zero) {
 				common.ApiErrorT(c, "Quota change amount cannot be zero")
 			} else {
 				common.ApiErrorT(c, "Invalid parameters")

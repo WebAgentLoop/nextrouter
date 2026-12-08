@@ -31,6 +31,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -532,7 +533,7 @@ func buildAsyncImageLogContent(request *dto.ImageRequest, info *relaycommon.Rela
 	if info.BillingImageCount != nil {
 		imageN = *info.BillingImageCount
 	} else if count, ok := info.PriceData.OtherRatios()["n"]; ok && info.PriceData.UsePrice && count >= 1 && count <= float64(dto.MaxImageN) {
-		imageN = common.QuotaRound(count)
+		imageN = int(count + 0.5)
 	}
 
 	quality := "standard"
@@ -557,12 +558,12 @@ func buildAsyncImageLogContent(request *dto.ImageRequest, info *relaycommon.Rela
 	return logContent
 }
 
-// resolveAsyncImageActualQuota recomputes the display quota for task.Quota
+// resolveAsyncImageActualMoney recomputes the display money for task.Quota
 // from the settled usage without touching billing. The real deduction happens
 // inside PostTextConsumeQuota (via SettleBilling against FinalPreConsumedQuota);
 // this value only updates the task record, so it must never call
 // PrepareImageBillingForRequest (which would pre-consume again).
-func resolveAsyncImageActualQuota(info *relaycommon.RelayInfo, usage *dto.Usage) int {
+func resolveAsyncImageActualQuota(info *relaycommon.RelayInfo, usage *dto.Usage) decimal.Decimal {
 	preConsumed := info.FinalPreConsumedQuota
 	if usage == nil {
 		return preConsumed
@@ -589,7 +590,7 @@ func resolveAsyncImageActualQuota(info *relaycommon.RelayInfo, usage *dto.Usage)
 	if info.BillingImageCount != nil {
 		imageN = *info.BillingImageCount
 	} else if count, ok := info.PriceData.OtherRatios()["n"]; ok && info.PriceData.UsePrice && count >= 1 && count <= float64(dto.MaxImageN) {
-		imageN = common.QuotaRound(count)
+		imageN = int(count + 0.5)
 	}
 	if imageN < 1 {
 		imageN = 1
@@ -597,44 +598,48 @@ func resolveAsyncImageActualQuota(info *relaycommon.RelayInfo, usage *dto.Usage)
 
 	// Tiered expressions settle exactly through the snapshot; reuse the same
 	// entry point PostTextConsumeQuota uses. Tool-call surcharges on top of a
-	// tiered quota are intentionally omitted here (image tasks rarely carry
+	// tiered money are intentionally omitted here (image tasks rarely carry
 	// them); the consume log remains authoritative.
 	if snap := info.TieredBillingSnapshot; snap != nil && snap.BillingMode == "tiered_expr" {
 		usedVars := billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
 		params := service.BuildTieredTokenParams(usage, false, usedVars)
-		if ok, quota, _ := service.TryTieredSettle(info, params); ok {
-			return quota
+		if ok, money, _ := service.TryTieredSettle(info, params); ok {
+			return money
 		}
 		return preConsumed
 	}
 
 	groupRatio := info.PriceData.GroupRatioInfo.GroupRatio
+	rate := info.BillingRate
+	if rate <= 0 {
+		rate = operation_setting.GetBillingRate()
+	}
 	if info.PriceData.UsePrice {
 		if info.PriceData.FreeModel || groupRatio == 0 || info.PriceData.ModelPrice == 0 {
-			return 0
+			return decimal.Zero
 		}
-		quota, err := common.QuotaFromFloatStrict(info.PriceData.ModelPrice * common.QuotaPerUnit * groupRatio * float64(imageN))
-		if err != nil {
+		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(info.PriceData.ModelPrice).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromInt(int64(imageN))))
+		if moneyClamp != nil {
 			return preConsumed
 		}
-		return quota
+		return money
 	}
 	// Ratio billing for images settles on the floored token floor (prompt 1,
 	// completion 0) times model/group ratios; upstream cache/image/audio
 	// details and tool surcharges are omitted from this display value.
 	if info.PriceData.ModelRatio == 0 || groupRatio == 0 {
-		return 0
+		return decimal.Zero
 	}
 	baseTokens := float64(prompt) + float64(completion)*info.PriceData.CompletionRatio
-	quotaFloat := baseTokens * info.PriceData.ModelRatio * groupRatio * info.PriceData.OtherRatioMultiplier()
-	quota, err := common.QuotaFromFloatStrict(quotaFloat)
-	if err != nil {
+	moneyRaw := decimal.NewFromFloat(baseTokens).Mul(decimal.NewFromFloat(info.PriceData.ModelRatio)).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromFloat(info.PriceData.OtherRatioMultiplier())).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+	money, moneyClamp := common.MoneyFromDecimalChecked(moneyRaw)
+	if moneyClamp != nil {
 		return preConsumed
 	}
-	if quota == 0 {
-		quota = 1
+	if money.IsZero() {
+		money = decimal.NewFromInt(1).Div(decimal.NewFromInt(100000000))
 	}
-	return quota
+	return money
 }
 
 func selectAsyncImageChannel(c *gin.Context, relayInfo *relaycommon.RelayInfo, retryParam *service.RetryParam, initialChannel *model.Channel) (*model.Channel, *relaytypes.NewAPIError) {

@@ -283,7 +283,8 @@ function buildTypeDetailSegments(
         text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(modelPrice, priceOpts)}`,
       })
     } else if (other.model_ratio != null) {
-      const inputPriceUSD = other.model_ratio * 2.0
+      // Phase 4a: base money direct; legacy `*2` ($2/1M) removed.
+      const inputPriceUSD = other.model_ratio
       const baseEntries = [formatPriceCompact(inputPriceUSD)]
       if (other.completion_ratio != null) {
         baseEntries.push(

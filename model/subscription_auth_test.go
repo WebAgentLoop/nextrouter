@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
 	"github.com/go-redis/redis/v8"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -46,7 +47,7 @@ func TestSubscriptionGroupTransitionsPreserveAuthVersionAndSessions(t *testing.T
 		Title:         "Upgraded",
 		DurationUnit:  SubscriptionDurationMonth,
 		DurationValue: 1,
-		TotalAmount:   100,
+		TotalAmount:   decimal.NewFromInt(100),
 		UpgradeGroup:  "pro",
 		Enabled:       true,
 	}
@@ -116,7 +117,7 @@ func TestSubscriptionGroupCacheRefreshFailureDoesNotChangeCommittedResult(t *tes
 		Title:         "Cache failure plan",
 		DurationUnit:  SubscriptionDurationMonth,
 		DurationValue: 1,
-		TotalAmount:   100,
+		TotalAmount:   decimal.NewFromInt(100),
 		UpgradeGroup:  "pro",
 		Enabled:       true,
 	}

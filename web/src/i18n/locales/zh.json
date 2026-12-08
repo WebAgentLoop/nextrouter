@@ -7613,10 +7613,10 @@
     "Vendor management": "供应商管理",
     "Vendor Name": "供应商名称",
     "Vendor Name *": "供应商名称 *",
-    "Vendor updated successfully": "供应商更新成功",
     "Vendor name and icon must not exceed 128 characters.": "供应商名称和图标标识均不能超过 128 个字符。",
     "Vendor name is required": "供应商名称不能为空",
     "Vendor path": "厂商路径",
+    "Vendor updated successfully": "供应商更新成功",
     "Vendor:": "供应商：",
     "Vendors": "供应商",
     "Vendors ranked by aggregated token volume": "厂商按聚合 Token 用量排序",
@@ -7830,8 +7830,8 @@
     "Welcome back!": "欢迎回来！",
     "Welcome to our New API...": "欢迎使用我们的 New API...",
     "Well-Known URL": "Well-Known URL",
-    "What is 15% of 240, then divide by 6?": "240 的 15% 是多少？然后再除以 6",
     "Well-Known URL must start with http:// or https://": "Well-Known URL 必须以 http:// 或 https:// 开头",
+    "What is 15% of 240, then divide by 6?": "240 的 15% 是多少？然后再除以 6",
     "What do you want to change?": "你想修改什么？",
     "What the usage log shows": "使用日志里会显示",
     "What this plugin can reach": "这个插件能接触到的内容",
@@ -7954,6 +7954,13 @@
     "Zhipu V4": "智谱 V4",
     "Zoom": "缩放",
     "Plugin routes": "插件路由",
-    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}"
+    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}",
+    "Base Currency Symbol": "Base Currency Symbol",
+    "Base currency symbol is required": "Base currency symbol is required",
+    "Billing Rate": "Billing Rate",
+    "Prefix used when displaying balances": "Prefix used when displaying balances",
+    "USD to base currency multiplier for billing": "USD to base currency multiplier for billing",
+    "e.g. $": "e.g. $",
+    "e.g. 7 means 1 USD = 7 base units": "e.g. 7 means 1 USD = 7 base units"
   }
 }

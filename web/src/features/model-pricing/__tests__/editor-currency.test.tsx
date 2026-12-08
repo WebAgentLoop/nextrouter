@@ -56,8 +56,8 @@ beforeEach(() => {
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
-      quotaDisplayType: 'CNY',
-      usdExchangeRate: 7,
+      baseCurrencySymbol: '¥',
+      billingRate: 7,
     },
   })
   vi.spyOn(api, 'get').mockResolvedValue({
@@ -164,7 +164,7 @@ it('previews legacy conversion in the selected currency and applies only after c
   }))
   const save = vi.spyOn(api, 'patch')
   const editor = renderEditor({ cacheRatio: '0' })
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   await userEvent
     .setup()
     .click(screen.getByRole('button', { name: 'Convert to expression' }))
@@ -615,7 +615,7 @@ it('defaults to USD, remembers a currency choice and restores it when reopened',
     screen.getByRole('combobox', { name: 'Pricing currency' })
   ).toHaveTextContent('US dollar (USD)')
   expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('2')
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('14')
   editor.unmount()
   // Rehydrate from browser storage, rather than relying on the live store.
@@ -627,7 +627,7 @@ it('defaults to USD, remembers a currency choice and restores it when reopened',
   renderEditor()
   expect(
     screen.getByRole('combobox', { name: 'Pricing currency' })
-  ).toHaveTextContent('Site currency (CNY)')
+  ).toHaveTextContent('Site currency (¥)')
 })
 
 it('opens currency help by keyboard and restores focus after Escape', async () => {
@@ -643,7 +643,7 @@ it('opens currency help by keyboard and restores focus after Escape', async () =
     within(dialog).getByText(/The system always bills in USD/)
   ).toBeVisible()
   expect(
-    within(dialog).getByText('Current exchange rate: 1 USD = 7 CNY')
+    within(dialog).getByText('Current exchange rate: 1 USD = 7 ¥')
   ).toBeVisible()
   await user.keyboard('{Escape}')
   await waitFor(() => expect(help).toHaveFocus())
@@ -653,15 +653,15 @@ it('switches currencies and refreshes exchange rates without changing stored pri
   const editor = renderEditor({ ratio: '0.123456789123', cacheRatio: '0' })
   const before = await commit(editor.ref)
   editor.dirty.mockClear()
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   await selectCurrency('US dollar (USD)')
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   act(() =>
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
-        quotaDisplayType: 'CNY',
-        usdExchangeRate: 3,
+        baseCurrencySymbol: '¥',
+        billingRate: 3,
       },
     })
   )
@@ -674,7 +674,7 @@ it('switches currencies and refreshes exchange rates without changing stored pri
 
 it('converts edited token prices to USD ratios while preserving unfinished decimals and disabled lanes', async () => {
   const editor = renderEditor()
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   const input = screen.getByRole('textbox', { name: 'Input price' })
   fireEvent.change(input, { target: { value: '21.' } })
   expect(input).toHaveValue('21.')
@@ -698,7 +698,7 @@ it.each(['0', '0.0000007', '14'])(
   'saves the CNY per-request price %s as USD without display rounding',
   async (price) => {
     const editor = renderEditor({ billingMode: 'per-request', price: '1' })
-    await selectCurrency('Site currency (CNY)')
+    await selectCurrency('Site currency (¥)')
     const fixed = screen.getByRole('textbox', { name: 'Fixed price' })
     fireEvent.change(fixed, { target: { value: price } })
     const expected = { '0': '0', '0.0000007': '0.0000001', '14': '2' }[price]
@@ -712,10 +712,8 @@ it('uses the custom currency exchange rate instead of the CNY exchange rate', as
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
-      quotaDisplayType: 'CUSTOM',
-      usdExchangeRate: 7,
-      customCurrencySymbol: '€',
-      customCurrencyExchangeRate: 0.5,
+      baseCurrencySymbol: '€',
+      billingRate: 0.5,
     },
   })
   const editor = renderEditor({ price: '2', billingMode: 'per-request' })
@@ -733,8 +731,8 @@ it.each([0, -1, Infinity, Number.NaN, undefined])(
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
-        quotaDisplayType: 'CNY',
-        usdExchangeRate: rate as number,
+        baseCurrencySymbol: '¥',
+        billingRate: rate as number,
       },
     })
     renderEditor()
@@ -750,17 +748,15 @@ it.each([0, -1, Infinity, Number.NaN, undefined])(
       screen.getByRole('combobox', { name: 'Pricing currency' })
     )
     expect(
-      await screen.findByRole('option', { name: 'Site currency (CNY)' })
+      await screen.findByRole('option', { name: 'Site currency (¥)' })
     ).toHaveAttribute('aria-disabled', 'true')
   }
 )
 
-it.each(['USD', 'TOKENS'] as const)(
-  'offers only USD when the site uses %s',
-  async (type) => {
+it('offers only USD when the site uses USD', async () => {
     usePricingPreferencesStore.setState({ currency: 'site' })
     useSystemConfigStore.getState().setConfig({
-      currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: type },
+      currency: { ...DEFAULT_CURRENCY_CONFIG, baseCurrencySymbol: '$' },
     })
     renderEditor()
     await userEvent.click(
@@ -777,12 +773,12 @@ it('blocks a non-finite conversion and allows saving after the amount is correct
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
-      quotaDisplayType: 'CNY',
-      usdExchangeRate: 1e-308,
+      baseCurrencySymbol: '¥',
+      billingRate: 1e-308,
     },
   })
   const editor = renderEditor({ price: '1', billingMode: 'per-request' })
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   const fixed = screen.getByRole('textbox', { name: 'Fixed price' })
   fireEvent.change(fixed, { target: { value: '14' } })
   expect(fixed).toHaveAttribute('aria-invalid', 'true')
@@ -805,7 +801,7 @@ it('converts tier price coefficients but leaves token thresholds and rule multip
     requestRuleExpr: '(header("x-priority") == "high" ? 2 : 1)',
   })
   const before = await commit(editor.ref)
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   expect(await commit(editor.ref)).toEqual(before)
   const inputs = screen.getAllByRole('textbox', { name: 'Input price' })
   expect(inputs[0]).toHaveValue('14')
@@ -825,7 +821,7 @@ it('keeps custom raw expressions byte-for-byte intact on currency changes', asyn
     billingMode: 'tiered_expr',
     billingExpr: expr,
   })
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   expect(await commit(editor.ref)).toMatchObject({ billingExpr: expr })
   expect(
     screen.getByText(
@@ -850,7 +846,7 @@ it('keeps time pricing and request rules unchanged when opening the simulator', 
     screen.getByRole('textbox', { name: 'Simulated request body' }),
     { target: { value: '{"unused":1}' } }
   )
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   expect(await commit(editor.ref)).toEqual(before)
   expect(before?.billingExpr).toBe(expression)
   expect(before?.requestRuleExpr).toBe(rules)
@@ -870,7 +866,7 @@ it('converts task base charges and second, token and credit prices, including wh
     },
     schema
   )
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   fireEvent.change(
     screen.getByRole('textbox', { name: 'Additional charge: mode: std' }),
     {
@@ -929,7 +925,7 @@ it('converts task unit prices without enum tiers and updates the monetary previe
     },
     schema
   )
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   fireEvent.change(screen.getByRole('textbox', { name: 'seconds' }), {
     target: { value: '14' },
   })
@@ -950,7 +946,7 @@ it('switches currency using the keyboard without changing the saved configuratio
   await user.keyboard('{ArrowDown}{End}{Enter}')
   expect(
     screen.getByRole('combobox', { name: 'Pricing currency' })
-  ).toHaveTextContent('Site currency (CNY)')
+  ).toHaveTextContent('Site currency (¥)')
   expect(await commit(editor.ref)).toEqual(original)
 })
 
@@ -962,7 +958,7 @@ it('shows the estimated token cost in the selected currency while token quantiti
   const tokens = screen.getByRole('spinbutton', { name: 'Input tokens' })
   fireEvent.change(tokens, { target: { value: '1000000' } })
   expect(screen.getByText('Estimated cost: $2')).toBeVisible()
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   expect(tokens).toHaveValue(1000000)
   expect(screen.getByText('Estimated cost: ¥14')).toBeVisible()
 })
@@ -976,7 +972,7 @@ it('keeps an empty per-request amount empty when currencies change', async () =>
   })
   const fixed = screen.getByRole('textbox', { name: 'Fixed price' })
   fireEvent.change(fixed, { target: { value: '' } })
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   expect(fixed).toHaveValue('')
   expect(await commit(editor.ref)).toMatchObject({ price: '' })
 })
@@ -1008,7 +1004,7 @@ it('clears an invalid amount draft when pricing is reloaded with the same saved 
     completionRatio: '',
   }
   const editor = renderEditor(saved)
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   fireEvent.change(screen.getByRole('textbox', { name: 'Fixed price' }), {
     target: { value: '9'.repeat(309) },
   })
@@ -1031,7 +1027,7 @@ it('preserves time billing on direct save and blocks incomplete local conditions
     billingExpr: expression,
     requestRuleExpr,
   })
-  await selectCurrency('Site currency (CNY)')
+  await selectCurrency('Site currency (¥)')
   expect(await commit(editor.ref)).toMatchObject({
     billingExpr: expression,
     requestRuleExpr,

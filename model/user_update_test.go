@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/shopspring/decimal"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -57,12 +58,12 @@ func TestUserUpdateDoesNotOverwriteConcurrentAccountingOrTokenChanges(t *testing
 		Password:        "password",
 		DisplayName:     "before",
 		Status:          common.UserStatusEnabled,
-		Quota:           1000,
-		UsedQuota:       20,
+		Quota:           decimal.NewFromInt(1000),
+		UsedQuota:       decimal.NewFromInt(20),
 		RequestCount:    3,
 		AffCount:        2,
-		AffQuota:        800,
-		AffHistoryQuota: 1200,
+		AffQuota:        decimal.NewFromInt(800),
+		AffHistoryQuota: decimal.NewFromInt(1200),
 	}
 	user.SetAccessToken("old-token")
 	require.NoError(t, DB.Create(&user).Error)
@@ -86,12 +87,12 @@ func TestUserUpdateDoesNotOverwriteConcurrentAccountingOrTokenChanges(t *testing
 	var got User
 	require.NoError(t, DB.First(&got, user.Id).Error)
 	assert.Equal(t, "after", got.DisplayName)
-	assert.Equal(t, 600, got.Quota)
-	assert.Equal(t, 420, got.UsedQuota)
+	assert.True(t, decimal.NewFromInt(600).Equal(got.Quota), "quota = %s", got.Quota)
+	assert.True(t, decimal.NewFromInt(420).Equal(got.UsedQuota), "used = %s", got.UsedQuota)
 	assert.Equal(t, 4, got.RequestCount)
 	assert.Equal(t, 3, got.AffCount)
-	assert.Equal(t, 300, got.AffQuota)
-	assert.Equal(t, 1700, got.AffHistoryQuota)
+	assert.True(t, decimal.NewFromInt(300).Equal(got.AffQuota), "aff = %s", got.AffQuota)
+	assert.True(t, decimal.NewFromInt(1700).Equal(got.AffHistoryQuota), "aff hist = %s", got.AffHistoryQuota)
 	assert.Equal(t, "rotated-token", got.GetAccessToken())
 }
 
@@ -104,7 +105,7 @@ func TestUsageAccountingSupportsSignedDirectAndBatchDeltas(t *testing.T) {
 		Username:     "usage-adjustment-user",
 		Password:     "password",
 		Status:       common.UserStatusEnabled,
-		UsedQuota:    1000,
+		UsedQuota:    decimal.NewFromInt(1000),
 		RequestCount: 3,
 	}
 	channel := Channel{
@@ -112,42 +113,42 @@ func TestUsageAccountingSupportsSignedDirectAndBatchDeltas(t *testing.T) {
 		Name:      "usage-adjustment-channel",
 		Key:       "sk-test",
 		Status:    common.ChannelStatusEnabled,
-		UsedQuota: 1000,
+		UsedQuota: decimal.NewFromInt(1000),
 	}
 	require.NoError(t, DB.Create(&user).Error)
 	require.NoError(t, DB.Create(&channel).Error)
 
-	UpdateUserUsedQuota(user.Id, -200)
-	UpdateUserUsedQuota(user.Id, 50)
-	UpdateChannelUsedQuota(channel.Id, -200)
-	UpdateChannelUsedQuota(channel.Id, 50)
+	UpdateUserUsedQuota(user.Id, decimal.NewFromInt(-200))
+	UpdateUserUsedQuota(user.Id, decimal.NewFromInt(50))
+	UpdateChannelUsedQuota(channel.Id, decimal.NewFromInt(-200))
+	UpdateChannelUsedQuota(channel.Id, decimal.NewFromInt(50))
 
 	var got User
 	require.NoError(t, DB.Select("used_quota", "request_count").First(&got, user.Id).Error)
-	assert.Equal(t, 850, got.UsedQuota)
+	assert.True(t, decimal.NewFromInt(850).Equal(got.UsedQuota), "used = %s", got.UsedQuota)
 	assert.Equal(t, 3, got.RequestCount)
 	var gotChannel Channel
 	require.NoError(t, DB.Select("used_quota").First(&gotChannel, channel.Id).Error)
-	assert.Equal(t, int64(850), gotChannel.UsedQuota)
+	assert.True(t, decimal.NewFromInt(850).Equal(gotChannel.UsedQuota), "channel used = %s", gotChannel.UsedQuota)
 
 	common.BatchUpdateEnabled = true
-	UpdateUserUsedQuota(user.Id, 400)
-	UpdateUserUsedQuota(user.Id, -100)
-	UpdateChannelUsedQuota(channel.Id, 400)
-	UpdateChannelUsedQuota(channel.Id, -100)
+	UpdateUserUsedQuota(user.Id, decimal.NewFromInt(400))
+	UpdateUserUsedQuota(user.Id, decimal.NewFromInt(-100))
+	UpdateChannelUsedQuota(channel.Id, decimal.NewFromInt(400))
+	UpdateChannelUsedQuota(channel.Id, decimal.NewFromInt(-100))
 
 	require.NoError(t, DB.Select("used_quota", "request_count").First(&got, user.Id).Error)
-	assert.Equal(t, 850, got.UsedQuota, "batch deltas must remain queued until flush")
+	assert.True(t, decimal.NewFromInt(850).Equal(got.UsedQuota), "batch deltas must remain queued until flush, got %s", got.UsedQuota)
 	assert.Equal(t, 3, got.RequestCount)
 	require.NoError(t, DB.Select("used_quota").First(&gotChannel, channel.Id).Error)
-	assert.Equal(t, int64(850), gotChannel.UsedQuota, "batch deltas must remain queued until flush")
+	assert.True(t, decimal.NewFromInt(850).Equal(gotChannel.UsedQuota), "batch deltas must remain queued until flush, got %s", gotChannel.UsedQuota)
 
 	batchUpdate()
 	require.NoError(t, DB.Select("used_quota", "request_count").First(&got, user.Id).Error)
-	assert.Equal(t, 1150, got.UsedQuota)
+	assert.True(t, decimal.NewFromInt(1150).Equal(got.UsedQuota), "used = %s", got.UsedQuota)
 	assert.Equal(t, 3, got.RequestCount)
 	require.NoError(t, DB.Select("used_quota").First(&gotChannel, channel.Id).Error)
-	assert.Equal(t, int64(1150), gotChannel.UsedQuota)
+	assert.True(t, decimal.NewFromInt(1150).Equal(gotChannel.UsedQuota), "channel used = %s", gotChannel.UsedQuota)
 }
 
 func TestRevokeUserAccessTokenOnlyClearsLegacyToken(t *testing.T) {
@@ -160,9 +161,9 @@ func TestRevokeUserAccessTokenOnlyClearsLegacyToken(t *testing.T) {
 		Password:             "password",
 		DisplayName:          "before",
 		Status:               common.UserStatusEnabled,
-		Quota:                1000,
-		AffQuota:             800,
-		AffHistoryQuota:      1200,
+		Quota:                decimal.NewFromInt(1000),
+		AffQuota:             decimal.NewFromInt(800),
+		AffHistoryQuota:      decimal.NewFromInt(1200),
 		AccessTokenCreatedAt: &createdAt,
 	}
 	user.SetAccessToken("legacy-token")
@@ -183,9 +184,9 @@ func TestRevokeUserAccessTokenOnlyClearsLegacyToken(t *testing.T) {
 	assert.Empty(t, got.GetAccessToken())
 	assert.Nil(t, got.AccessTokenCreatedAt)
 	assert.Equal(t, "concurrent-update", got.DisplayName)
-	assert.Equal(t, 1500, got.Quota)
-	assert.Equal(t, 300, got.AffQuota)
-	assert.Equal(t, 1200, got.AffHistoryQuota)
+	assert.True(t, decimal.NewFromInt(1500).Equal(got.Quota), "quota = %s", got.Quota)
+	assert.True(t, decimal.NewFromInt(300).Equal(got.AffQuota), "aff = %s", got.AffQuota)
+	assert.True(t, decimal.NewFromInt(1200).Equal(got.AffHistoryQuota), "aff hist = %s", got.AffHistoryQuota)
 }
 
 func TestRevokeUserAccessTokenRejectsSoftDeletedUser(t *testing.T) {
@@ -217,8 +218,8 @@ func TestUpdateUserSettingOnlyUpdatesSetting(t *testing.T) {
 		Username:     "setting-user",
 		Password:     "password",
 		Status:       common.UserStatusEnabled,
-		Quota:        1000,
-		UsedQuota:    20,
+		Quota:        decimal.NewFromInt(1000),
+		UsedQuota:    decimal.NewFromInt(20),
 		RequestCount: 3,
 	}
 	require.NoError(t, DB.Create(&user).Error)
@@ -233,8 +234,8 @@ func TestUpdateUserSettingOnlyUpdatesSetting(t *testing.T) {
 
 	var got User
 	require.NoError(t, DB.First(&got, user.Id).Error)
-	assert.Equal(t, 750, got.Quota)
-	assert.Equal(t, 270, got.UsedQuota)
+	assert.True(t, decimal.NewFromInt(750).Equal(got.Quota), "quota = %s", got.Quota)
+	assert.True(t, decimal.NewFromInt(270).Equal(got.UsedQuota), "used = %s", got.UsedQuota)
 	assert.Equal(t, 4, got.RequestCount)
 	assert.Equal(t, "zh", got.GetSetting().Language)
 }

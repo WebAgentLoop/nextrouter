@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,7 +36,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 		ChannelID: 1,
 		CreatedAt: 1000,
 		Count:     2,
-		Quota:     100,
+		Quota:     decimal.NewFromInt(100),
 		TokenUsed: 40,
 	})
 	seedFlowQuotaData(t, QuotaData{
@@ -48,7 +49,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 		ChannelID: 1,
 		CreatedAt: 1100,
 		Count:     1,
-		Quota:     50,
+		Quota:     decimal.NewFromInt(50),
 		TokenUsed: 20,
 	})
 	seedFlowQuotaData(t, QuotaData{
@@ -61,7 +62,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 		ChannelID: 2,
 		CreatedAt: 1200,
 		Count:     1,
-		Quota:     25,
+		Quota:     decimal.NewFromInt(25),
 		TokenUsed: 10,
 	})
 	seedFlowQuotaData(t, QuotaData{
@@ -74,7 +75,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 		ChannelID: 1,
 		CreatedAt: 1300,
 		Count:     3,
-		Quota:     70,
+		Quota:     decimal.NewFromInt(70),
 		TokenUsed: 30,
 	})
 	seedFlowQuotaData(t, QuotaData{
@@ -83,7 +84,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 		ModelName: "legacy",
 		CreatedAt: 1400,
 		Count:     99,
-		Quota:     999,
+		Quota:     decimal.NewFromInt(999),
 		TokenUsed: 999,
 	})
 
@@ -147,7 +148,7 @@ func TestLogQuotaDataSplitsRowsByUseGroupTokenChannelAndNode(t *testing.T) {
 		TokenID:   11,
 		ChannelID: 1,
 		NodeName:  "node-a",
-		Quota:     100,
+		Quota:     decimal.NewFromInt(100),
 		TokenUsed: 40,
 	})
 	LogQuotaData(QuotaDataLogParams{
@@ -159,7 +160,7 @@ func TestLogQuotaDataSplitsRowsByUseGroupTokenChannelAndNode(t *testing.T) {
 		TokenID:   11,
 		ChannelID: 1,
 		NodeName:  "node-a",
-		Quota:     50,
+		Quota:     decimal.NewFromInt(50),
 		TokenUsed: 20,
 	})
 	LogQuotaData(QuotaDataLogParams{
@@ -171,7 +172,7 @@ func TestLogQuotaDataSplitsRowsByUseGroupTokenChannelAndNode(t *testing.T) {
 		TokenID:   11,
 		ChannelID: 1,
 		NodeName:  "node-a",
-		Quota:     25,
+		Quota:     decimal.NewFromInt(25),
 		TokenUsed: 10,
 	})
 
@@ -186,8 +187,8 @@ func TestLogQuotaDataSplitsRowsByUseGroupTokenChannelAndNode(t *testing.T) {
 	require.Equal(t, 1, rows[0].ChannelID)
 	require.Equal(t, "node-a", rows[0].NodeName)
 	require.Equal(t, 2, rows[0].Count)
-	require.Equal(t, 150, rows[0].Quota)
+	require.True(t, decimal.NewFromInt(150).Equal(rows[0].Quota), "quota = %s", rows[0].Quota)
 	require.Equal(t, 60, rows[0].TokenUsed)
 	require.Equal(t, "default", rows[1].UseGroup)
-	require.Equal(t, 25, rows[1].Quota)
+	require.True(t, decimal.NewFromInt(25).Equal(rows[1].Quota), "quota = %s", rows[1].Quota)
 }

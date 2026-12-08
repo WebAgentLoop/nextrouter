@@ -1007,7 +1007,7 @@ func TestTaskAdaptorMapsJSContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "SUCCESS", result.Status)
 	assert.Equal(t, "https://cdn.example/video.mp4", result.Url)
-	assert.Zero(t, adaptor.AdjustBillingOnComplete(&model.Task{}, result))
+	assert.True(t, adaptor.AdjustBillingOnComplete(&model.Task{}, result).IsZero())
 	assert.Equal(t, 23, result.TotalTokens)
 
 	rendered, err := adaptor.ConvertToOpenAIVideo(&model.Task{TaskID: "task_public", Status: model.TaskStatusSuccess})
@@ -1387,13 +1387,13 @@ export function extractUsageOnComplete(task, result, body) { return (body || {})
 	t.Run("declared token facts saturate at the int32 quota bound", func(t *testing.T) {
 		adaptor, context, info := newRequest(t, map[string]any{
 			"hookUsageEntries": []any{
-				map[string]any{"name": "tokens", "value": float64(common.MaxQuota) + 1},
+				map[string]any{"name": "tokens", "value": float64(math.MaxInt32) + 1},
 			},
 		})
 		require.Nil(t, adaptor.ValidateRequestAndSetAction(context, info))
 		facts, err := adaptor.ExtractUsageFactsValidated(context, info)
 		require.NoError(t, err)
-		assert.EqualValues(t, common.MaxQuota, facts["tokens"])
+		assert.EqualValues(t, math.MaxInt32, facts["tokens"])
 	})
 
 	t.Run("canonical maxima and enum are accepted", func(t *testing.T) {

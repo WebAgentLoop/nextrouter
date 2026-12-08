@@ -15,6 +15,7 @@ import (
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -121,58 +122,26 @@ func logHelper(ctx context.Context, level string, msg string) {
 	}
 }
 
-// LogQuota formats a quota for a server log line.
-func LogQuota(quota int) string {
-	// 新逻辑：根据额度展示类型输出
-	q := float64(quota)
-	switch operation_setting.GetQuotaDisplayType() {
-	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / common.QuotaPerUnit
-		cny := usd * operation_setting.USDExchangeRate
-		return common.LogText("¥%.6f quota", cny)
-	case operation_setting.QuotaDisplayTypeCustom:
-		usd := q / common.QuotaPerUnit
-		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
-		symbol := operation_setting.GetGeneralSetting().CustomCurrencySymbol
-		if symbol == "" {
-			symbol = "¤"
-		}
-		if rate <= 0 {
-			rate = 1
-		}
-		v := usd * rate
-		return common.LogText("%s%.6f quota", symbol, v)
-	case operation_setting.QuotaDisplayTypeTokens:
-		return common.LogText("%d quota points", quota)
-	default: // USD
-		return common.LogText("＄%.6f quota", q/common.QuotaPerUnit)
-	}
+// FormatMoney renders base-currency money with the ledger symbol
+// (e.g. "$1.10000000"). Single-track ledger: money only, 8dp.
+func FormatMoney(money decimal.Decimal) string {
+	return fmt.Sprintf("%s%s", operation_setting.GetBaseCurrencySymbol(), common.MoneyFromDecimal(money).StringFixed(8))
 }
 
-func FormatQuota(quota int) string {
-	q := float64(quota)
-	switch operation_setting.GetQuotaDisplayType() {
-	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / common.QuotaPerUnit
-		cny := usd * operation_setting.USDExchangeRate
-		return fmt.Sprintf("¥%.6f", cny)
-	case operation_setting.QuotaDisplayTypeCustom:
-		usd := q / common.QuotaPerUnit
-		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
-		symbol := operation_setting.GetGeneralSetting().CustomCurrencySymbol
-		if symbol == "" {
-			symbol = "¤"
-		}
-		if rate <= 0 {
-			rate = 1
-		}
-		v := usd * rate
-		return fmt.Sprintf("%s%.6f", symbol, v)
-	case operation_setting.QuotaDisplayTypeTokens:
-		return fmt.Sprintf("%d", quota)
-	default:
-		return fmt.Sprintf("＄%.6f", q/common.QuotaPerUnit)
-	}
+// LogMoney renders base-currency money as a server log line.
+func LogMoney(money decimal.Decimal) string {
+	return common.LogText("%s", FormatMoney(money))
+}
+
+// LogQuota is retained as a money-only alias for callers that log ledger
+// balances; legacy quota/TOKENS/CNY branches are deleted.
+func LogQuota(money decimal.Decimal) string {
+	return LogMoney(money)
+}
+
+// FormatQuota is retained as a money-only alias; legacy branches deleted.
+func FormatQuota(money decimal.Decimal) string {
+	return FormatMoney(money)
 }
 
 // LogJson 仅供测试使用 only for test

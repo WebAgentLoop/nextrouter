@@ -15,6 +15,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/shopspring/decimal"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -169,10 +170,10 @@ func TestRealtimeUnusedIsFree(t *testing.T) {
 	session := newRealtimeSession(t)
 	require.NotNil(t, session.Realtime)
 	delta := realtimeDelta("response.text.delta", "hello")
-	session.ServerEvent("response.text.delta", delta, nil, 0)
+	session.ServerEvent("response.text.delta", delta, nil, decimal.Zero)
 	assert.Equal(t, []string{string(delta)}, session.client)
 	session.toClient = func([]byte) {}
-	assert.Zero(t, testing.AllocsPerRun(100, func() { session.ServerEvent("response.text.delta", delta, nil, 0) }))
+	assert.Zero(t, testing.AllocsPerRun(100, func() { session.ServerEvent("response.text.delta", delta, nil, decimal.Zero) }))
 }
 
 // Text deltas go through the reply check: a mask rewrites the text the
@@ -180,12 +181,12 @@ func TestRealtimeUnusedIsFree(t *testing.T) {
 func TestRealtimeReplyMasksText(t *testing.T) {
 	setupReplyPlugins(t, `[{"id":"mask","name":"Mask","plugin":"rp-reply","enabled":true,"global":true,"config":{"words":["secret"]}}]`)
 	session := newRealtimeSession(t)
-	session.ServerEvent("response.created", []byte(`{"type":"response.created","response":{"id":"resp_1"}}`), nil, 0)
-	session.ServerEvent("response.text.delta", realtimeDelta("response.text.delta", "the secret "), nil, 0)
-	session.ServerEvent("response.text.delta", realtimeDelta("response.text.delta", "is out"), nil, 0)
-	session.ServerEvent("response.audio.delta", []byte(`{"type":"response.audio.delta","response_id":"resp_1","delta":"AAAA"}`), nil, 0)
-	session.ServerEvent("response.text.done", []byte(`{"type":"response.text.done","response_id":"resp_1","item_id":"item_1","output_index":0,"content_index":0,"text":"the secret is out"}`), nil, 0)
-	session.ServerEvent("response.done", realtimeDone(gin.H{"type": "text", "text": "the secret is out"}), nil, 0)
+	session.ServerEvent("response.created", []byte(`{"type":"response.created","response":{"id":"resp_1"}}`), nil, decimal.Zero)
+	session.ServerEvent("response.text.delta", realtimeDelta("response.text.delta", "the secret "), nil, decimal.Zero)
+	session.ServerEvent("response.text.delta", realtimeDelta("response.text.delta", "is out"), nil, decimal.Zero)
+	session.ServerEvent("response.audio.delta", []byte(`{"type":"response.audio.delta","response_id":"resp_1","delta":"AAAA"}`), nil, decimal.Zero)
+	session.ServerEvent("response.text.done", []byte(`{"type":"response.text.done","response_id":"resp_1","item_id":"item_1","output_index":0,"content_index":0,"text":"the secret is out"}`), nil, decimal.Zero)
+	session.ServerEvent("response.done", realtimeDone(gin.H{"type": "text", "text": "the secret is out"}), nil, decimal.Zero)
 
 	var text strings.Builder
 	var kinds []string
@@ -245,18 +246,18 @@ func TestRealtimeReplyStops(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setupReplyPlugins(t, `[{"id":"policy","name":"Policy","plugin":"rp-reply","enabled":true,"global":true,"config":`+tc.config+`}]`)
 			session := newRealtimeSession(t)
-			session.ServerEvent("response.created", []byte(`{"type":"response.created","response":{"id":"resp_1"}}`), nil, 0)
+			session.ServerEvent("response.created", []byte(`{"type":"response.created","response":{"id":"resp_1"}}`), nil, decimal.Zero)
 			for _, delta := range tc.deltas {
-				session.ServerEvent(tc.name, realtimeDelta(tc.name, delta), nil, 0)
+				session.ServerEvent(tc.name, realtimeDelta(tc.name, delta), nil, decimal.Zero)
 			}
-			session.ServerEvent("response.audio.delta", []byte(`{"type":"response.audio.delta","response_id":"resp_1","delta":"AAAA"}`), nil, 0)
+			session.ServerEvent("response.audio.delta", []byte(`{"type":"response.audio.delta","response_id":"resp_1","delta":"AAAA"}`), nil, decimal.Zero)
 			require.Len(t, session.target, 1)
 			cancel := gjson.Parse(session.target[0])
 			assert.Equal(t, "response.cancel", cancel.Get("type").Str)
 			assert.Equal(t, "resp_1", cancel.Get("response_id").Str)
 			// The upstream's error about the cancel is the session's own.
-			session.ServerEvent("error", []byte(`{"type":"error","error":{"type":"invalid_request_error","code":"response_cancel_not_active","event_id":"`+cancel.Get("event_id").Str+`"}}`), nil, 0)
-			session.ServerEvent("response.done", realtimeDone(tc.done), &dto.RealtimeUsage{InputTokens: 20, OutputTokens: 10, TotalTokens: 30}, 900)
+			session.ServerEvent("error", []byte(`{"type":"error","error":{"type":"invalid_request_error","code":"response_cancel_not_active","event_id":"`+cancel.Get("event_id").Str+`"}}`), nil, decimal.Zero)
+			session.ServerEvent("response.done", realtimeDone(tc.done), &dto.RealtimeUsage{InputTokens: 20, OutputTokens: 10, TotalTokens: 30}, decimal.RequireFromString("0.0018"))
 
 			require.Len(t, session.client, 4, "created, the released delta, the error, response.done: %v", session.client)
 			assert.Equal(t, tc.kept, gjson.Get(session.client[1], "delta").Str)
@@ -290,10 +291,10 @@ func TestRealtimeReport(t *testing.T) {
 	session := newRealtimeSession(t)
 	require.NotNil(t, session.Realtime)
 	for range 2 {
-		session.ServerEvent("response.created", []byte(`{"type":"response.created","response":{"id":"resp_1"}}`), nil, 0)
-		session.ServerEvent("response.audio.delta", []byte(`{"type":"response.audio.delta","response_id":"resp_1","delta":"AAAA"}`), nil, 0)
-		session.ServerEvent("response.text.delta", realtimeDelta("response.text.delta", "hello"), nil, 0)
-		session.ServerEvent("response.done", realtimeDone(gin.H{"type": "text", "text": "hello"}), &dto.RealtimeUsage{InputTokens: 20, OutputTokens: 10, TotalTokens: 30}, 900)
+		session.ServerEvent("response.created", []byte(`{"type":"response.created","response":{"id":"resp_1"}}`), nil, decimal.Zero)
+		session.ServerEvent("response.audio.delta", []byte(`{"type":"response.audio.delta","response_id":"resp_1","delta":"AAAA"}`), nil, decimal.Zero)
+		session.ServerEvent("response.text.delta", realtimeDelta("response.text.delta", "hello"), nil, decimal.Zero)
+		session.ServerEvent("response.done", realtimeDone(gin.H{"type": "text", "text": "hello"}), &dto.RealtimeUsage{InputTokens: 20, OutputTokens: 10, TotalTokens: 30}, decimal.RequireFromString("0.0018"))
 	}
 	for range 2 {
 		sent := gjson.Parse(receive(t, received).Body)
@@ -301,7 +302,7 @@ func TestRealtimeReport(t *testing.T) {
 		assert.Equal(t, "/v1/realtime", sent.Get("ctx.path").Str)
 		record := sent.Get("record")
 		assert.Equal(t, `null`, record.Get("request.body").Raw)
-		assert.JSONEq(t, `{"quota":900,"usd":0.0018}`, record.Get("cost").Raw)
+		assert.JSONEq(t, `{"money":"0.0018","usd":0.0018}`, record.Get("cost").Raw)
 		assert.Equal(t, int64(20), record.Get("usage.promptTokens").Int())
 		assert.Equal(t, "", record.Get("response.contentType").Str)
 		assert.True(t, record.Get("response.stream").Bool())
@@ -385,7 +386,7 @@ func TestTaskReport(t *testing.T) {
 	TaskCreated(c)
 	Report(c, types.RelayFormatTask, info, nil, nil)
 
-	task := &model.Task{TaskID: "task_1", UserId: 5, Group: "default", ChannelId: 7, Quota: 1200, Status: model.TaskStatusSuccess, FinishTime: time.Now().Unix(),
+	task := &model.Task{TaskID: "task_1", UserId: 5, Group: "default", ChannelId: 7, Quota: decimal.RequireFromString("0.0024"), Status: model.TaskStatusSuccess, FinishTime: time.Now().Unix(),
 		Properties: model.Properties{OriginModelName: "video", UpstreamModelName: "video-up"},
 		Data:       []byte(`{"id":"up_1","status":"succeeded","output":{"video_url":"https://cdn.example/v.mp4","caption":"a cat on a mat","thumb":"data:image/png;base64,AAAA"},"frames":"` + strings.Repeat("QUJD", 400) + `"}`)}
 	task.PrivateData.TokenId = 9
@@ -413,7 +414,7 @@ func TestTaskReport(t *testing.T) {
 		"urls":["https://gateway.example/v1/videos/task_1/content","https://cdn.example/v.mp4"],
 		"texts":[{"path":"id","text":"up_1"},{"path":"status","text":"succeeded"},{"path":"output.caption","text":"a cat on a mat"}],
 		"truncated":false}}`, got.Get("task").Raw)
-	assert.JSONEq(t, `{"quota":1200,"usd":0.0024}`, got.Get("cost").Raw)
+	assert.JSONEq(t, `{"money":"0.0024","usd":0.0024}`, got.Get("cost").Raw)
 	assert.Equal(t, "patched", gjson.Get(got.Get("requestPlugins").Raw, "0.changes.0.path").Str)
 	assert.Empty(t, received, "no report at submit")
 

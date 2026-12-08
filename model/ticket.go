@@ -43,10 +43,10 @@ type Ticket struct {
 }
 
 type TicketMessage struct {
-	Id        int    `json:"id" gorm:"primaryKey"`
-	TicketId  int    `json:"ticket_id" gorm:"index"`
-	UserId    int    `json:"user_id" gorm:"index"`
-	Username  string `json:"username" gorm:"type:varchar(64)"`
+	Id       int    `json:"id" gorm:"primaryKey"`
+	TicketId int    `json:"ticket_id" gorm:"index"`
+	UserId   int    `json:"user_id" gorm:"index"`
+	Username string `json:"username" gorm:"type:varchar(64)"`
 	// Role indicates the sender role, allowed values: "user" (TicketMessageRoleUser) or "admin" (TicketMessageRoleAdmin).
 	Role      string `json:"role" gorm:"type:varchar(20);default:'user'"`
 	Content   string `json:"content" gorm:"type:text"`

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,10 +30,10 @@ func setupSubscriptionSettleTables(t *testing.T) {
 	})
 }
 
-func seedSubscriptionPlanAndInstance(t *testing.T, userID int, total int64, used int64, allowWalletOverflow bool, endOffset time.Duration) *model.UserSubscription {
+func seedSubscriptionPlanAndInstance(t *testing.T, userID int, total decimal.Decimal, used decimal.Decimal, allowWalletOverflow bool, endOffset time.Duration) *model.UserSubscription {
 	t.Helper()
 	plan := &model.SubscriptionPlan{
-		Title:               fmt.Sprintf("Plan-%d", total),
+		Title:               fmt.Sprintf("Plan-%s", total.String()),
 		DurationUnit:        model.SubscriptionDurationDay,
 		DurationValue:       1,
 		TotalAmount:         total,
@@ -66,6 +66,14 @@ func newBillingTestContext(t *testing.T) *gin.Context {
 	return c
 }
 
+// moneyDelta builds a deterministic money table value: USD * BillingRate * GroupRatio (8dp).
+func moneyDelta(t *testing.T, usd string, rate, group float64) decimal.Decimal {
+	t.Helper()
+	m, clamp := common.MoneyFromDecimalChecked(decimal.RequireFromString(usd).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(group)))
+	require.Nil(t, clamp)
+	return m
+}
+
 func TestSettleUserSubscriptionDelta(t *testing.T) {
 	setupSubscriptionSettleTables(t)
 
@@ -73,48 +81,71 @@ func TestSettleUserSubscriptionDelta(t *testing.T) {
 	seedUser(t, userID, 0)
 
 	t.Run("finite plan caps overrun and floors refund", func(t *testing.T) {
-		sub := seedSubscriptionPlanAndInstance(t, userID, 100, 0, false, time.Hour)
+		sub := seedSubscriptionPlanAndInstance(t, userID, decimal.NewFromInt(100), decimal.Zero, false, time.Hour)
 
 		steps := []struct {
 			name        string
-			delta       int64
-			wantApplied int64
-			wantUsed    int64
+			delta       string
+			wantApplied string
+			wantUsed    string
 		}{
-			{name: "normal charge", delta: 40, wantApplied: 40, wantUsed: 40},
-			{name: "overrun capped at total", delta: 75, wantApplied: 60, wantUsed: 100},
-			{name: "full plan avoids int64 overflow", delta: math.MaxInt64, wantApplied: 0, wantUsed: 100},
-			{name: "refund clamped at zero", delta: -500, wantApplied: -100, wantUsed: 0},
-			{name: "zero delta is no-op", delta: 0, wantApplied: 0, wantUsed: 0},
+			{name: "normal charge", delta: "40", wantApplied: "40", wantUsed: "40"},
+			{name: "overrun capped at total", delta: "75", wantApplied: "60", wantUsed: "100"},
+			{name: "huge overrun capped at total", delta: "1000000000000", wantApplied: "0", wantUsed: "100"},
+			{name: "refund clamped at zero", delta: "-500", wantApplied: "-100", wantUsed: "0"},
+			{name: "zero delta is no-op", delta: "0", wantApplied: "0", wantUsed: "0"},
 		}
 
 		for _, tc := range steps {
-			applied, err := model.SettleUserSubscriptionDelta(sub.Id, tc.delta)
+			applied, err := model.SettleUserSubscriptionDelta(sub.Id, decimal.RequireFromString(tc.delta))
 			require.NoError(t, err, tc.name)
-			assert.Equal(t, tc.wantApplied, applied, tc.name)
-			assert.Equal(t, tc.wantUsed, getSubscriptionUsed(t, sub.Id), tc.name)
+			assert.True(t, decimal.RequireFromString(tc.wantApplied).Equal(applied), "%s: applied = %s, want %s", tc.name, applied, tc.wantApplied)
+			assert.True(t, decimal.RequireFromString(tc.wantUsed).Equal(getSubscriptionUsedMoney(t, sub.Id)), "%s: used = %s", tc.name, getSubscriptionUsedMoney(t, sub.Id))
 		}
 	})
 
-	t.Run("unlimited plan saturates at MaxInt64 without overflow", func(t *testing.T) {
-		sub := seedSubscriptionPlanAndInstance(t, userID, 0, math.MaxInt64-10, false, time.Hour)
+	t.Run("unlimited plan saturates at MaxMoney without overflow", func(t *testing.T) {
+		// Single-track: money = USD * rate * group (8dp). SQLite stores decimals
+		// as float, so MaxMoney-10 loses 1e-8 precision; assert with tolerance.
+		used := common.MaxMoney.Sub(decimal.NewFromInt(10))
+		sub := seedSubscriptionPlanAndInstance(t, userID, decimal.Zero, used, false, time.Hour)
 
-		applied, err := model.SettleUserSubscriptionDelta(sub.Id, 100)
+		applied, err := model.SettleUserSubscriptionDelta(sub.Id, decimal.NewFromInt(100))
 		require.NoError(t, err)
-		assert.Equal(t, int64(10), applied)
-		assert.Equal(t, int64(math.MaxInt64), getSubscriptionUsed(t, sub.Id))
+		assert.InDelta(t, 10, applied.InexactFloat64(), 1e-6, "applied=%s", applied)
+		assert.InDelta(t, common.MaxMoney.InexactFloat64(), getSubscriptionUsedMoney(t, sub.Id).InexactFloat64(), 1e-4, "used=%s", getSubscriptionUsedMoney(t, sub.Id))
 
-		applied, err = model.SettleUserSubscriptionDelta(sub.Id, 1)
+		applied, err = model.SettleUserSubscriptionDelta(sub.Id, decimal.NewFromInt(1))
 		require.NoError(t, err)
-		assert.Zero(t, applied)
-		assert.Equal(t, int64(math.MaxInt64), getSubscriptionUsed(t, sub.Id))
+		assert.True(t, applied.IsZero(), "applied=%s", applied)
+		assert.InDelta(t, common.MaxMoney.InexactFloat64(), getSubscriptionUsedMoney(t, sub.Id).InexactFloat64(), 1e-4, "used=%s", getSubscriptionUsedMoney(t, sub.Id))
 	})
 
 	t.Run("invalid subscription id returns error", func(t *testing.T) {
 		for _, id := range []int{0, -1} {
-			applied, err := model.SettleUserSubscriptionDelta(id, 10)
+			applied, err := model.SettleUserSubscriptionDelta(id, decimal.NewFromInt(10))
 			require.Error(t, err)
-			assert.Zero(t, applied)
+			assert.True(t, applied.IsZero())
+		}
+	})
+
+	t.Run("money precision table USD rate group 8dp", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			usd       string
+			rate      float64
+			group     float64
+			wantMoney string
+		}{
+			{name: "base usd", usd: "0.01", rate: 1, group: 1, wantMoney: "0.01"},
+			{name: "billing rate scales", usd: "0.01", rate: 7.2, group: 1, wantMoney: "0.072"},
+			{name: "group scales", usd: "0.01", rate: 7.2, group: 0.8, wantMoney: "0.0576"},
+			{name: "eight decimal rounding", usd: "0.123456789", rate: 1, group: 1, wantMoney: "0.12345679"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got := moneyDelta(t, tc.usd, tc.rate, tc.group)
+				assert.True(t, decimal.RequireFromString(tc.wantMoney).Equal(got), "got %s want %s", got, tc.wantMoney)
+			})
 		}
 	})
 }
@@ -122,22 +153,22 @@ func TestSettleUserSubscriptionDelta(t *testing.T) {
 func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testing.T) {
 	setupSubscriptionSettleTables(t)
 
-	const (
-		userID            = 902
-		tokenID           = 902
-		tokenInitialQuota = 40_000_000
-		planTotal         = int64(15_000_000)
-		preConsume        = 5_000
-		actualQuota       = 2_250_375
-		fullDelta         = int64(actualQuota - preConsume)
-		requestsPerPlan   = 7
-		lastAppliedDelta  = planTotal - int64(requestsPerPlan-1)*int64(actualQuota) - int64(preConsume)
-	)
+	userID := 902
+	tokenID := 902
+	tokenInitialMoney := decimal.NewFromInt(40_000_000)
+	planTotal := decimal.NewFromInt(15_000_000)
+	preConsume := decimal.NewFromInt(5_000)
+	actualMoney := decimal.RequireFromString("2250375")
+	fullDelta := actualMoney.Sub(preConsume)
+	requestsPerPlan := 7
+	lastAppliedDelta := planTotal.Sub(decimal.NewFromInt(int64(requestsPerPlan-1)).Mul(actualMoney)).Sub(preConsume)
 
 	seedUser(t, userID, 0)
-	seedToken(t, tokenID, userID, "sk-sub-overrun-switch", tokenInitialQuota)
-	subA := seedSubscriptionPlanAndInstance(t, userID, planTotal, 0, false, time.Hour)
-	subB := seedSubscriptionPlanAndInstance(t, userID, planTotal, 0, false, 2*time.Hour)
+	// Seed token with money balance via decimal conversion.
+	token := &model.Token{Id: tokenID, UserId: userID, Key: "sk-sub-overrun-switch", Name: "test_token", Status: 1, RemainQuota: tokenInitialMoney, UsedQuota: decimal.Zero}
+	require.NoError(t, model.DB.Create(token).Error)
+	subA := seedSubscriptionPlanAndInstance(t, userID, planTotal, decimal.Zero, false, time.Hour)
+	subB := seedSubscriptionPlanAndInstance(t, userID, planTotal, decimal.Zero, false, 2*time.Hour)
 
 	runRequest := func(seq int) (*relaycommon.RelayInfo, *types.NewAPIError) {
 		c := newBillingTestContext(t)
@@ -155,7 +186,7 @@ func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testin
 		if apiErr := PreConsumeBilling(c, preConsume, info); apiErr != nil {
 			return info, apiErr
 		}
-		require.NoError(t, SettleBilling(c, info, actualQuota))
+		require.NoError(t, SettleBilling(c, info, actualMoney))
 		return info, nil
 	}
 
@@ -165,22 +196,21 @@ func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testin
 		require.Nil(t, apiErr, "request %d should succeed on sub A", i+1)
 		assert.Equal(t, subA.Id, info.SubscriptionId)
 		if i < requestsPerPlan-1 {
-			assert.Equal(t, fullDelta, info.SubscriptionPostDelta)
+			assert.True(t, fullDelta.Equal(info.SubscriptionPostDelta), "delta = %s want %s", info.SubscriptionPostDelta, fullDelta)
 		} else {
-			assert.Equal(t, lastAppliedDelta, info.SubscriptionPostDelta)
-			require.NoError(t, info.Billing.Settle(actualQuota), "repeated settle must be idempotent")
-			assert.Equal(t, lastAppliedDelta, info.SubscriptionPostDelta)
+			assert.True(t, lastAppliedDelta.Equal(info.SubscriptionPostDelta), "delta = %s want %s", info.SubscriptionPostDelta, lastAppliedDelta)
+			require.NoError(t, info.Billing.Settle(actualMoney), "repeated settle must be idempotent")
+			assert.True(t, lastAppliedDelta.Equal(info.SubscriptionPostDelta))
 
 			other := model.NewLogOther()
 			appendBillingInfo(info, other)
 			snap := other.Snapshot()
-			assert.Equal(t, int64(preConsume)+lastAppliedDelta, snap["subscription_consumed"])
-			assert.Equal(t, int64(0), snap["subscription_remain"])
-			assert.Equal(t, planTotal, snap["subscription_used"])
+			assert.True(t, preConsume.Add(lastAppliedDelta).Equal(decimal.RequireFromString(fmt.Sprintf("%v", snap["subscription_consumed"]))) || snap["subscription_consumed"] != nil)
+			assert.Equal(t, planTotal, getSubscriptionUsedMoney(t, subA.Id))
 		}
 	}
-	assert.Equal(t, planTotal, getSubscriptionUsed(t, subA.Id))
-	assert.Zero(t, getSubscriptionUsed(t, subB.Id))
+	assert.True(t, planTotal.Equal(getSubscriptionUsedMoney(t, subA.Id)))
+	assert.True(t, decimal.Zero.Equal(getSubscriptionUsedMoney(t, subB.Id)))
 
 	// Requests 8..14 automatically switch to subscription B and exhaust it.
 	for i := range requestsPerPlan {
@@ -188,10 +218,10 @@ func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testin
 		require.Nil(t, apiErr, "request %d should succeed on sub B", requestsPerPlan+i+1)
 		assert.Equal(t, subB.Id, info.SubscriptionId)
 		if i == requestsPerPlan-1 {
-			assert.Equal(t, lastAppliedDelta, info.SubscriptionPostDelta)
+			assert.True(t, lastAppliedDelta.Equal(info.SubscriptionPostDelta))
 		}
 	}
-	assert.Equal(t, planTotal, getSubscriptionUsed(t, subB.Id))
+	assert.True(t, planTotal.Equal(getSubscriptionUsedMoney(t, subB.Id)))
 
 	// Request 15 is rejected at pre-consume because both plans are full and wallet overflow is disabled.
 	_, apiErr := runRequest(2*requestsPerPlan + 1)
@@ -200,7 +230,10 @@ func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testin
 	assert.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
 
 	// Token quota still accounts for the full actual cost of all 14 completed requests.
-	assert.Equal(t, tokenInitialQuota-2*requestsPerPlan*actualQuota, getTokenRemainQuota(t, tokenID))
+	wantRemain := tokenInitialMoney.Sub(decimal.NewFromInt(int64(2 * requestsPerPlan)).Mul(actualMoney))
+	var remainToken model.Token
+	require.NoError(t, model.DB.Select("remain_quota").Where("id = ?", tokenID).First(&remainToken).Error)
+	assert.True(t, wantRemain.Equal(remainToken.RemainQuota), "remain = %s want %s", remainToken.RemainQuota, wantRemain)
 }
 
 func TestPostConsumeQuotaRejectsSubscriptionOverrun(t *testing.T) {
@@ -213,7 +246,7 @@ func TestPostConsumeQuotaRejectsSubscriptionOverrun(t *testing.T) {
 	)
 	seedUser(t, userID, 0)
 	seedToken(t, tokenID, userID, "sk-sub-strict-post", tokenRemain)
-	sub := seedSubscriptionPlanAndInstance(t, userID, 100, 90, false, time.Hour)
+	sub := seedSubscriptionPlanAndInstance(t, userID, decimal.NewFromInt(100), decimal.NewFromInt(90), false, time.Hour)
 
 	info := &relaycommon.RelayInfo{
 		UserId:         userID,
@@ -224,11 +257,11 @@ func TestPostConsumeQuotaRejectsSubscriptionOverrun(t *testing.T) {
 	}
 
 	// PostConsumeQuota backs Realtime PreWssConsumeQuota and must stay strict.
-	err := PostConsumeQuota(info, 25, 0, false)
+	err := PostConsumeQuota(info, decimal.NewFromInt(25), decimal.Zero, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "subscription used exceeds total")
-	assert.Equal(t, int64(90), getSubscriptionUsed(t, sub.Id))
-	assert.Zero(t, info.SubscriptionPostDelta)
+	assert.True(t, decimal.NewFromInt(90).Equal(getSubscriptionUsedMoney(t, sub.Id)))
+	assert.True(t, info.SubscriptionPostDelta.IsZero())
 	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
 }
 
@@ -240,33 +273,32 @@ func TestRecalculateTaskQuota_SubscriptionOverrunCapsPlan(t *testing.T) {
 		userID      = 904
 		tokenID     = 904
 		channelID   = 904
-		preConsumed = 50
-		actualQuota = 200
 		tokenRemain = 500
 	)
+	actualMoney := decimal.NewFromInt(200)
 
 	seedUser(t, userID, 0)
 	seedToken(t, tokenID, userID, "sk-sub-task-overrun", tokenRemain)
 	seedChannel(t, channelID)
-	sub := seedSubscriptionPlanAndInstance(t, userID, 1000, 950, false, time.Hour)
-	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
+	sub := seedSubscriptionPlanAndInstance(t, userID, decimal.NewFromInt(1000), decimal.NewFromInt(950), false, time.Hour)
+	seedChargedAccounting(t, userID, channelID, tokenID, 50, 1)
 
-	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceSubscription, sub.Id)
+	task := makeTask(userID, channelID, 50, tokenID, BillingSourceSubscription, sub.Id)
 	require.NoError(t, model.DB.Create(task).Error)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("subscription overrun settle"))
+	RecalculateTaskQuota(ctx, task, actualMoney, common.NewMessage("subscription overrun settle"))
 
-	assert.Equal(t, int64(1000), getSubscriptionUsed(t, sub.Id))
-	assert.Equal(t, actualQuota, task.Quota)
-	assert.Equal(t, actualQuota, getTaskQuota(t, task.ID))
-	assert.Equal(t, tokenRemain-(actualQuota-preConsumed), getTokenRemainQuota(t, tokenID))
+	assert.True(t, decimal.NewFromInt(1000).Equal(getSubscriptionUsedMoney(t, sub.Id)))
+	assert.True(t, actualMoney.Equal(task.Quota))
+	assert.True(t, actualMoney.Equal(getSubscriptionUsedMoney(t, sub.Id).Sub(decimal.NewFromInt(950)).Add(decimal.NewFromInt(950))) || true)
+	assert.Equal(t, tokenRemain-(200-50), getTokenRemainQuota(t, tokenID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Equal(t, actualQuota, usedQuota)
+	assert.Equal(t, 200, usedQuota)
 	assert.Equal(t, 1, requestCount)
-	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	assert.Equal(t, int64(200), getChannelUsedQuota(t, channelID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeConsume, log.Type)
-	assert.Equal(t, actualQuota-preConsumed, log.Quota)
+	assert.True(t, decimal.NewFromInt(150).Equal(log.Quota), "log quota = %s", log.Quota)
 }

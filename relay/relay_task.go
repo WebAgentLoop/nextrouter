@@ -27,8 +27,10 @@ import (
 	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 type TaskSubmitResult struct {
@@ -36,7 +38,7 @@ type TaskSubmitResult struct {
 	TaskData       []byte
 	ClientResponse any
 	Platform       constant.TaskPlatform
-	Quota          int
+	Money          decimal.Decimal
 	Immediate      *relaycommon.TaskInfo
 	PluginState    []byte
 	//PerCallPrice   types.PriceData
@@ -314,10 +316,21 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
 		groupRatioInfo := helper.HandleGroupRatio(c, info)
-		quota, clamp := common.QuotaRoundChecked(cost * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
-		noteTaskQuotaClamp(info, clamp)
-		priceData = types.PriceData{Quota: quota, QuotaToPreConsume: quota, GroupRatioInfo: groupRatioInfo}
-		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedQuotaBeforeGroup: cost * common.QuotaPerUnit, EstimatedQuotaAfterGroup: quota, EstimatedTier: trace.MatchedTier, QuotaPerUnit: common.QuotaPerUnit, ExprVersion: billingexpr.ExprVersion(exprStr), TaskUsageBilling: true, UsageFacts: facts}
+		// Single-track: money = USD(cost) * BillingRate * GroupRatio (8dp).
+		// Task expressions return USD directly.
+		rate := operation_setting.GetBillingRate()
+		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
+		noteTaskMoneyClamp(info, moneyClamp)
+		if moneyClamp != nil {
+			return nil, service.TaskErrorWrapper(moneyClamp, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+		}
+		moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Mul(decimal.NewFromFloat(rate)))
+		noteTaskMoneyClamp(info, moneyClamp)
+		if moneyClamp != nil {
+			return nil, service.TaskErrorWrapper(moneyClamp, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+		}
+		priceData = types.PriceData{MoneyAmount: money, MoneyToPreConsume: money, GroupRatioInfo: groupRatioInfo, BillingRate: rate}
+		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedMoneyBeforeGroup: moneyBefore, EstimatedMoneyAfterGroup: money, EstimatedTier: trace.MatchedTier, ExprVersion: billingexpr.ExprVersion(exprStr), BillingRate: rate, TaskUsageBilling: true, UsageFacts: facts}
 	} else {
 		priceData, err = helper.ModelPriceHelperPerCall(c, info)
 		if err == nil && relaysModel && !priceData.UsePrice {
@@ -349,19 +362,19 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	}
 
-	// 6. 将 OtherRatios 应用到基础额度（饱和转换，防止溢出成负数）
+	// 6. 将 OtherRatios 应用到基础金额（饱和转换）
 	if info.TieredBillingSnapshot == nil && !common.StringsContains(constant.TaskPricePatches, modelName) {
-		quotaWithRatios := info.PriceData.ApplyOtherRatiosToFloat(float64(info.PriceData.Quota))
-		quota, clamp := common.QuotaFromFloatChecked(quotaWithRatios)
-		info.PriceData.Quota = quota
-		noteTaskQuotaClamp(info, clamp)
+		moneyWithRatios := info.PriceData.ApplyOtherRatiosToDecimal(info.PriceData.MoneyAmount)
+		moneyStored, clamp := common.MoneyFromDecimalChecked(moneyWithRatios)
+		info.PriceData.MoneyAmount = moneyStored
+		noteTaskMoneyClamp(info, clamp)
 	}
 
 	// 7. 预扣费：首次尝试创建计费会话；重试时会话已存在，换到更贵的渠道要在
 	//    发起上游请求前补足预扣，余额不足就不发请求。
 	if info.Billing != nil || !info.PriceData.FreeModel {
 		info.ForcePreConsume = true
-		if apiErr := service.PreConsumeBilling(c, info.PriceData.Quota, info); apiErr != nil {
+		if apiErr := service.PreConsumeBilling(c, info.PriceData.MoneyAmount, info); apiErr != nil {
 			return nil, service.TaskErrorFromAPIError(apiErr)
 		}
 	}
@@ -405,70 +418,73 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 
 	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios
-	finalQuota := info.PriceData.Quota
+	finalMoney := info.PriceData.MoneyAmount
 	if parsed.Immediate != nil && parsed.Immediate.Status == model.TaskStatusFailure {
-		finalQuota = 0
+		finalMoney = decimal.Zero
 	} else if snap := info.TieredBillingSnapshot; snap != nil {
 		if parsed.Immediate != nil && parsed.Immediate.Status == model.TaskStatusSuccess && len(parsed.Immediate.UsageFacts) > 0 {
 			settlement, facts, err := service.EvaluateTaskCompletionUsage(snap, parsed.Immediate.UsageFacts)
 			if err != nil {
-				logger.LogWarn(c, common.LogText("task immediate usage settlement failed; retaining reserved quota: %v", err))
+				logger.LogWarn(c, common.LogText("task immediate usage settlement failed; retaining reserved money: %v", err))
 			} else {
-				finalQuota = settlement.ActualQuotaAfterGroup
+				finalMoney = settlement.ActualMoneyAfterGroup
 				snap.UsageFacts = facts
 				snap.EstimatedTier = settlement.MatchedTier
-				noteTaskQuotaClamp(info, settlement.Clamp)
+				noteTaskMoneyClamp(info, settlement.MoneyClamp)
 			}
 		}
 	} else {
 		if adjustedRatios := adaptor.AdjustBillingOnSubmit(info, parsed.TaskData); len(adjustedRatios) > 0 {
-			if adjustedQuota, ok := recalcQuotaFromRatios(info, adjustedRatios); ok {
-				// 基于调整后的 ratios 重新计算 quota
-				finalQuota = adjustedQuota
+			if adjustedMoney, ok := recalcMoneyFromRatios(info, adjustedRatios); ok {
+				// 基于调整后的 ratios 重新计算 money
+				finalMoney = adjustedMoney
 				info.PriceData.ReplaceOtherRatios(adjustedRatios)
-				info.PriceData.Quota = finalQuota
+				info.PriceData.MoneyAmount = finalMoney
 			}
 		}
 	}
 
-	info.PriceData.Quota = finalQuota
+	info.PriceData.MoneyAmount = finalMoney
 
 	return &TaskSubmitResult{
 		UpstreamTaskID: parsed.UpstreamTaskID,
 		TaskData:       parsed.TaskData,
 		ClientResponse: parsed.ClientResponse,
 		Platform:       platform,
-		Quota:          finalQuota,
+		Money:          finalMoney,
 		Immediate:      parsed.Immediate,
 		PluginState:    parsed.PluginState,
 	}, nil
 }
 
-// recalcQuotaFromRatios 根据 adjustedRatios 重新计算 quota。
-// 公式: baseQuota × ∏(ratio) — 其中 baseQuota 是不含 OtherRatios 的基础额度。
-func recalcQuotaFromRatios(info *relaycommon.RelayInfo, ratios map[string]float64) (int, bool) {
+// recalcMoneyFromRatios 根据 adjustedRatios 重新计算 money（本位币）。
+// 公式: baseMoney × ∏(ratio) — 其中 baseMoney 是不含 OtherRatios 的基础金额。
+func recalcMoneyFromRatios(info *relaycommon.RelayInfo, ratios map[string]float64) (decimal.Decimal, bool) {
 	// 从 PriceData 获取不含 OtherRatios 的基础价格
-	baseQuota := info.PriceData.RemoveOtherRatiosFromFloat(float64(info.PriceData.Quota))
+	baseMoney := info.PriceData.RemoveOtherRatiosFromDecimal(info.PriceData.MoneyAmount)
 	priceData := info.PriceData
 	if !priceData.ReplaceOtherRatios(ratios) {
-		return 0, false
+		return decimal.Zero, false
 	}
 	// 应用新的 ratios
-	result := priceData.ApplyOtherRatiosToFloat(baseQuota)
-	quota, clamp := common.QuotaFromFloatChecked(result)
-	noteTaskQuotaClamp(info, clamp)
-	return quota, true
+	result := priceData.ApplyOtherRatiosToDecimal(baseMoney)
+	money, clamp := common.MoneyFromDecimalChecked(result)
+	noteTaskMoneyClamp(info, clamp)
+	if clamp != nil {
+		return decimal.Zero, false
+	}
+	return money, true
 }
 
-// noteTaskQuotaClamp records the first quota saturation event onto the task's
+// noteTaskMoneyClamp records the first money saturation event onto the task's
 // RelayInfo so LogTaskConsumption can surface it on the submit log's
 // admin_info. First non-nil clamp wins.
-func noteTaskQuotaClamp(info *relaycommon.RelayInfo, clamp *common.QuotaClamp) {
+func noteTaskMoneyClamp(info *relaycommon.RelayInfo, clamp *common.MoneyClamp) {
 	if clamp == nil || info == nil {
 		return
 	}
-	if info.QuotaClamp == nil {
-		info.QuotaClamp = clamp
+	if info.MoneyClamp == nil {
+		info.MoneyClamp = clamp
 	}
 }
 

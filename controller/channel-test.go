@@ -33,6 +33,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/samber/lo"
+	"github.com/shopspring/decimal"
 
 	"github.com/gin-gonic/gin"
 )
@@ -582,27 +583,29 @@ func attachTestBillingRequestInput(info *relaycommon.RelayInfo, request dto.Requ
 	return nil
 }
 
-func settleTestQuota(info *relaycommon.RelayInfo, priceData hosttypes.PriceData, usage *dto.Usage) (int, *billingexpr.TieredResult) {
+func settleTestQuota(info *relaycommon.RelayInfo, priceData hosttypes.PriceData, usage *dto.Usage) (decimal.Decimal, *billingexpr.TieredResult) {
 	if usage != nil && info != nil && info.TieredBillingSnapshot != nil {
 		isClaudeUsageSemantic := usage.UsageSemantic == "anthropic" || info.GetFinalRequestRelayFormat() == types.RelayFormatClaude
 		usedVars := billingexpr.UsedVars(info.TieredBillingSnapshot.ExprString)
-		if ok, quota, result := service.TryTieredSettle(info, service.BuildTieredTokenParams(usage, isClaudeUsageSemantic, usedVars)); ok {
-			return quota, result
+		if ok, money, result := service.TryTieredSettle(info, service.BuildTieredTokenParams(usage, isClaudeUsageSemantic, usedVars)); ok {
+			return money, result
 		}
 	}
 
-	quota := 0
 	if !priceData.UsePrice {
-		completionQuota := common.QuotaRound(float64(usage.CompletionTokens) * priceData.CompletionRatio)
-		quota = common.QuotaRound(float64(usage.PromptTokens) + float64(completionQuota))
-		quota = common.QuotaRound(float64(quota) * priceData.ModelRatio)
-		if priceData.ModelRatio != 0 && quota <= 0 {
-			quota = 1
+		// Single-track test estimate: weighted tokens * ratio * rate * 2 / 1M.
+		rate := operation_setting.GetBillingRate()
+		baseTokens := float64(usage.PromptTokens) + float64(usage.CompletionTokens)*priceData.CompletionRatio
+		moneyRaw := decimal.NewFromFloat(baseTokens).Mul(decimal.NewFromFloat(priceData.ModelRatio)).Mul(decimal.NewFromFloat(priceData.GroupRatioInfo.GroupRatio)).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+		money, _ := common.MoneyFromDecimalChecked(moneyRaw)
+		if priceData.ModelRatio != 0 && money.IsZero() {
+			money = decimal.NewFromInt(1).Div(decimal.NewFromInt(100000000))
 		}
-		return quota, nil
+		return money, nil
 	}
 
-	return common.QuotaFromFloat(priceData.ModelPrice * common.QuotaPerUnit), nil
+	money, _ := common.MoneyFromDecimalChecked(decimal.NewFromFloat(priceData.ModelPrice).Mul(decimal.NewFromFloat(operation_setting.GetBillingRate())).Mul(decimal.NewFromFloat(priceData.GroupRatioInfo.GroupRatio)))
+	return money, nil
 }
 
 func buildTestLogOther(c *gin.Context, info *relaycommon.RelayInfo, priceData hosttypes.PriceData, usage *dto.Usage, tieredResult *billingexpr.TieredResult) *model.LogOther {

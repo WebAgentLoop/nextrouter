@@ -83,8 +83,8 @@ export function AffiliateRewardsCard({
 
         <div className='grid grid-cols-3 gap-1.5 text-center'>
           {[
-            [t('Pending'), formatQuota(user?.aff_quota ?? 0)],
-            [t('Total Earned'), formatQuota(user?.aff_history_quota ?? 0)],
+            [t('Pending'), formatQuota(user?.aff_quota ?? 0, user?.aff_money)],
+            [t('Total Earned'), formatQuota(user?.aff_history_quota ?? 0, user?.aff_history_money)],
             [t('Invites'), String(user?.aff_count ?? 0)],
           ].map(([label, value]) => (
             <div key={label}>

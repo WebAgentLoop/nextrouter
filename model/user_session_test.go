@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -592,7 +593,7 @@ func TestUserBaseIncludesAuthorizationFields(t *testing.T) {
 		Role:        common.RoleAdminUser,
 		Status:      common.UserStatusEnabled,
 		Group:       "vip",
-		Quota:       123,
+		Quota:       decimal.NewFromInt(123),
 		AuthVersion: 7,
 	}
 	base := user.ToBaseUser()

@@ -296,8 +296,8 @@ it('refreshes memoized provider prices when the group or display currency change
       useSystemConfigStore.getState().setConfig({
         currency: {
           ...DEFAULT_CURRENCY_CONFIG,
-          quotaDisplayType: 'CNY',
-          usdExchangeRate: 2,
+          baseCurrencySymbol: '¥',
+          billingRate: 2,
         },
       })
     )

@@ -17,9 +17,9 @@ func TestFormatUserLogsStripsQuotaSaturation(t *testing.T) {
 		"model_price": 0.004,
 		"admin_info": map[string]any{
 			"quota_saturation": map[string]any{
-				"op":      "QuotaFromDecimal",
+				"op":      "MoneyFromDecimal",
 				"kind":    "overflow",
-				"clamped": common.MaxQuota,
+				"clamped": common.MaxMoney.String(),
 			},
 		},
 	})

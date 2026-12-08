@@ -98,6 +98,12 @@ func truncate(t *testing.T) {
 
 func seedUser(t *testing.T, id int, quota int) {
 	t.Helper()
+	user := &model.User{Id: id, Username: "test_user", Quota: decimal.NewFromInt(int64(quota)), Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(user).Error)
+}
+
+func seedUserMoney(t *testing.T, id int, quota decimal.Decimal) {
+	t.Helper()
 	user := &model.User{Id: id, Username: "test_user", Quota: quota, Status: common.UserStatusEnabled}
 	require.NoError(t, model.DB.Create(user).Error)
 }
@@ -110,8 +116,8 @@ func seedToken(t *testing.T, id int, userId int, key string, remainQuota int) {
 		Key:         key,
 		Name:        "test_token",
 		Status:      common.TokenStatusEnabled,
-		RemainQuota: remainQuota,
-		UsedQuota:   0,
+		RemainQuota: decimal.NewFromInt(int64(remainQuota)),
+		UsedQuota:   decimal.Zero,
 	}
 	require.NoError(t, model.DB.Create(token).Error)
 }
@@ -121,8 +127,8 @@ func seedSubscription(t *testing.T, id int, userId int, amountTotal int64, amoun
 	sub := &model.UserSubscription{
 		Id:          id,
 		UserId:      userId,
-		AmountTotal: amountTotal,
-		AmountUsed:  amountUsed,
+		AmountTotal: decimal.NewFromInt(amountTotal),
+		AmountUsed:  decimal.NewFromInt(amountUsed),
 		Status:      "active",
 		StartTime:   time.Now().Unix(),
 		EndTime:     time.Now().Add(30 * 24 * time.Hour).Unix(),
@@ -138,15 +144,16 @@ func seedChannel(t *testing.T, id int) {
 
 func seedChargedAccounting(t *testing.T, userID, channelID, tokenID, quota, requestCount int) {
 	t.Helper()
+	moneyQuota := decimal.NewFromInt(int64(quota))
 	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
-		"used_quota":    quota,
+		"used_quota":    moneyQuota,
 		"request_count": requestCount,
 	}).Error)
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).
-		Update("used_quota", quota).Error)
+		Update("used_quota", moneyQuota).Error)
 	if tokenID > 0 {
 		require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", tokenID).
-			Update("used_quota", quota).Error)
+			Update("used_quota", moneyQuota).Error)
 	}
 }
 
@@ -155,7 +162,7 @@ func makeTask(userId, channelId, quota, tokenId int, billingSource string, subsc
 		TaskID:    "task_" + time.Now().Format("150405.000"),
 		UserId:    userId,
 		ChannelId: channelId,
-		Quota:     quota,
+		Quota:     decimal.NewFromInt(int64(quota)),
 		Status:    model.TaskStatus(model.TaskStatusInProgress),
 		Group:     "default",
 		Data:      json.RawMessage(`{}`),
@@ -328,7 +335,7 @@ func TestLogTaskConsumptionIncludesTieredSnapshotUsageFacts(t *testing.T) {
 		TaskRelayInfo:   &relaycommon.TaskRelayInfo{Action: "GENERATE"},
 		PriceData: types.PriceData{
 			ModelPrice:     0.02,
-			Quota:          100,
+			MoneyAmount:    decimal.NewFromInt(100),
 			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1},
 		},
 		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
@@ -367,7 +374,7 @@ func TestLogTaskConsumptionWithoutSnapshotKeepsRatioMode(t *testing.T) {
 
 	priceData := types.PriceData{
 		ModelPrice:     0.02,
-		Quota:          100,
+		MoneyAmount:    decimal.NewFromInt(100),
 		GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1},
 	}
 	priceData.AddOtherRatio("size", 2)
@@ -428,7 +435,7 @@ func TestLogTaskConsumptionMarksInlineResultsAndDiscardedArtifacts(t *testing.T)
 				UserId: userID, OriginModelName: "qwen-image-plus", UsingGroup: "default",
 				ChannelMeta:   &relaycommon.ChannelMeta{ChannelId: channelID},
 				TaskRelayInfo: &relaycommon.TaskRelayInfo{Action: "text_to_image"},
-				PriceData:     types.PriceData{ModelPrice: 0.03, Quota: 100, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}},
+				PriceData:     types.PriceData{ModelPrice: 0.03, MoneyAmount: decimal.NewFromInt(100), GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}},
 			}
 			gin.SetMode(gin.TestMode)
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -530,6 +537,13 @@ func getUserQuota(t *testing.T, id int) int {
 	t.Helper()
 	var user model.User
 	require.NoError(t, model.DB.Select("quota").Where("id = ?", id).First(&user).Error)
+	return int(user.Quota.IntPart())
+}
+
+func getUserMoneyQuota(t *testing.T, id int) decimal.Decimal {
+	t.Helper()
+	var user model.User
+	require.NoError(t, model.DB.Select("quota").Where("id = ?", id).First(&user).Error)
 	return user.Quota
 }
 
@@ -537,31 +551,38 @@ func getUserUsageAccounting(t *testing.T, id int) (int, int) {
 	t.Helper()
 	var user model.User
 	require.NoError(t, model.DB.Select("used_quota", "request_count").Where("id = ?", id).First(&user).Error)
-	return user.UsedQuota, user.RequestCount
+	return int(user.UsedQuota.IntPart()), user.RequestCount
 }
 
 func getChannelUsedQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var channel model.Channel
 	require.NoError(t, model.DB.Select("used_quota").Where("id = ?", id).First(&channel).Error)
-	return channel.UsedQuota
+	return channel.UsedQuota.IntPart()
 }
 
 func getTokenRemainQuota(t *testing.T, id int) int {
 	t.Helper()
 	var token model.Token
 	require.NoError(t, model.DB.Select("remain_quota").Where("id = ?", id).First(&token).Error)
-	return token.RemainQuota
+	return int(token.RemainQuota.IntPart())
 }
 
 func getTokenUsedQuota(t *testing.T, id int) int {
 	t.Helper()
 	var token model.Token
 	require.NoError(t, model.DB.Select("used_quota").Where("id = ?", id).First(&token).Error)
-	return token.UsedQuota
+	return int(token.UsedQuota.IntPart())
 }
 
 func getSubscriptionUsed(t *testing.T, id int) int64 {
+	t.Helper()
+	var sub model.UserSubscription
+	require.NoError(t, model.DB.Select("amount_used").Where("id = ?", id).First(&sub).Error)
+	return sub.AmountUsed.IntPart()
+}
+
+func getSubscriptionUsedMoney(t *testing.T, id int) decimal.Decimal {
 	t.Helper()
 	var sub model.UserSubscription
 	require.NoError(t, model.DB.Select("amount_used").Where("id = ?", id).First(&sub).Error)
@@ -572,7 +593,7 @@ func getTaskQuota(t *testing.T, id int64) int {
 	t.Helper()
 	var task model.Task
 	require.NoError(t, model.DB.Select("quota").Where("id = ?", id).First(&task).Error)
-	return task.Quota
+	return int(task.Quota.IntPart())
 }
 
 func getMidjourneyTask(t *testing.T, id int) model.Midjourney {
@@ -604,13 +625,13 @@ func countLogs(t *testing.T) int64 {
 // ===========================================================================
 
 func TestPrepareMidjourneyTaskBillingKeepsUnbilledMarkerClear(t *testing.T) {
-	task := &model.Midjourney{Quota: 900, TokenId: 7, BillingChannelId: 8}
+	task := &model.Midjourney{Quota: decimal.NewFromInt(900), TokenId: 7, BillingChannelId: 8}
 
-	prepared, err := PrepareMidjourneyTaskBilling(&relaycommon.RelayInfo{}, task, 900, false)
+	prepared, err := PrepareMidjourneyTaskBilling(&relaycommon.RelayInfo{}, task, decimal.NewFromInt(900), false)
 
 	require.NoError(t, err)
 	assert.False(t, prepared)
-	assert.Zero(t, task.Quota)
+	assert.True(t, task.Quota.IsZero())
 	assert.Zero(t, task.TokenId)
 	assert.Zero(t, task.BillingChannelId)
 }
@@ -628,13 +649,13 @@ func TestSettleMidjourneyTaskBillingRequiresPersistedTask(t *testing.T) {
 		UserId:    userID,
 		TokenId:   tokenID,
 		TokenKey:  "sk-midjourney-unpersisted",
-		UserQuota: initialUserQuota,
+		UserQuota: decimal.NewFromInt(initialUserQuota),
 		ChannelMeta: &relaycommon.ChannelMeta{
 			ChannelId: channelID,
 		},
 	}
 	task := &model.Midjourney{UserId: userID, ChannelId: channelID}
-	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, chargedQuota, true)
+	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, decimal.NewFromInt(chargedQuota), true)
 	require.NoError(t, err)
 	require.True(t, prepared)
 
@@ -661,7 +682,7 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 		UserId:     userID,
 		TokenId:    tokenID,
 		TokenKey:   "sk-midjourney",
-		UserQuota:  initialUserQuota,
+		UserQuota: decimal.NewFromInt(initialUserQuota),
 		UsingGroup: "default",
 		ChannelMeta: &relaycommon.ChannelMeta{
 			ChannelId: billingChannelID,
@@ -675,10 +696,10 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 		Progress:  "0%",
 	}
 
-	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, chargedQuota, true)
+	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, decimal.NewFromInt(chargedQuota), true)
 	require.NoError(t, err)
 	require.True(t, prepared)
-	assert.Equal(t, chargedQuota, task.Quota)
+	assert.True(t, decimal.NewFromInt(chargedQuota).Equal(task.Quota))
 	assert.Zero(t, task.TokenId)
 	assert.Equal(t, billingChannelID, task.BillingChannelId)
 	require.NoError(t, task.Insert())
@@ -689,7 +710,7 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 	assert.Equal(t, initialUserQuota-chargedQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialTokenQuota-chargedQuota, getTokenRemainQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
-	assert.Equal(t, chargedQuota, persisted.Quota)
+	assert.True(t, decimal.NewFromInt(chargedQuota).Equal(persisted.Quota))
 	assert.Equal(t, tokenID, persisted.TokenId)
 	assert.Equal(t, billingChannelID, persisted.BillingChannelId)
 
@@ -706,13 +727,13 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 	assert.Zero(t, getChannelUsedQuota(t, executionChannelID))
 
 	persisted = getMidjourneyTask(t, task.Id)
-	assert.Zero(t, persisted.Quota)
+	assert.True(t, persisted.Quota.IsZero())
 	assert.Equal(t, tokenID, persisted.TokenId)
 	assert.Equal(t, billingChannelID, persisted.BillingChannelId)
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, chargedQuota, log.Quota)
+	assert.True(t, decimal.NewFromInt(chargedQuota).Equal(log.Quota))
 	assert.Equal(t, tokenID, log.TokenId)
 	assert.Equal(t, billingChannelID, log.ChannelId)
 
@@ -733,13 +754,13 @@ func TestSettleMidjourneyTaskBillingFundingFailureClearsMarkers(t *testing.T) {
 		UserId:    userID,
 		TokenId:   tokenID,
 		TokenKey:  "sk-midjourney-funding-failure",
-		UserQuota: initialUserQuota,
+		UserQuota: decimal.NewFromInt(initialUserQuota),
 		ChannelMeta: &relaycommon.ChannelMeta{
 			ChannelId: channelID,
 		},
 	}
 	task := &model.Midjourney{UserId: userID, MjId: "mj-funding-failure", ChannelId: channelID}
-	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, chargedQuota, true)
+	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, decimal.NewFromInt(chargedQuota), true)
 	require.NoError(t, err)
 	require.True(t, prepared)
 	require.NoError(t, task.Insert())
@@ -763,7 +784,7 @@ func TestSettleMidjourneyTaskBillingFundingFailureClearsMarkers(t *testing.T) {
 	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
-	assert.Zero(t, persisted.Quota)
+	assert.True(t, persisted.Quota.IsZero())
 	assert.Zero(t, persisted.TokenId)
 	assert.Zero(t, persisted.BillingChannelId)
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
@@ -787,13 +808,13 @@ func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testin
 		UserId:    userID,
 		TokenId:   tokenID,
 		TokenKey:  "sk-midjourney-token-failure",
-		UserQuota: initialUserQuota,
+		UserQuota: decimal.NewFromInt(initialUserQuota),
 		ChannelMeta: &relaycommon.ChannelMeta{
 			ChannelId: channelID,
 		},
 	}
 	task := &model.Midjourney{UserId: userID, MjId: "mj-token-failure", ChannelId: channelID}
-	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, chargedQuota, true)
+	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, decimal.NewFromInt(chargedQuota), true)
 	require.NoError(t, err)
 	require.True(t, prepared)
 	require.NoError(t, task.Insert())
@@ -818,7 +839,7 @@ func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testin
 	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	assert.Zero(t, getTokenUsedQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
-	assert.Equal(t, chargedQuota, persisted.Quota)
+	assert.True(t, decimal.NewFromInt(chargedQuota).Equal(persisted.Quota))
 	assert.Zero(t, persisted.TokenId)
 	assert.Equal(t, channelID, persisted.BillingChannelId)
 
@@ -836,14 +857,14 @@ func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testin
 }
 
 func TestPrepareMidjourneyTaskBillingRejectsSubscriptionBeforeCharge(t *testing.T) {
-	task := &model.Midjourney{Quota: 900, TokenId: 7, BillingChannelId: 8}
+	task := &model.Midjourney{Quota: decimal.NewFromInt(900), TokenId: 7, BillingChannelId: 8}
 	relayInfo := &relaycommon.RelayInfo{BillingSource: BillingSourceSubscription, SubscriptionId: 1}
 
-	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, 900, true)
+	prepared, err := PrepareMidjourneyTaskBilling(relayInfo, task, decimal.NewFromInt(900), true)
 
 	require.Error(t, err)
 	assert.False(t, prepared)
-	assert.Zero(t, task.Quota)
+	assert.True(t, task.Quota.IsZero())
 	assert.Zero(t, task.TokenId)
 	assert.Zero(t, task.BillingChannelId)
 }
@@ -863,7 +884,7 @@ func TestRefundMidjourneyQuotaUsesLegacyChannelFallbackWithoutTokenAdjustment(t 
 		MjId:      "mj-legacy-fallback",
 		Action:    "IMAGINE",
 		ChannelId: channelID,
-		Quota:     chargedQuota,
+		Quota:     decimal.NewFromInt(int64(chargedQuota)),
 		TokenId:   0,
 		Progress:  "0%",
 	}
@@ -921,10 +942,10 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumed, log.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(log.Quota), "log quota = %s", log.Quota)
 	assert.Equal(t, "test-model", log.ModelName)
 	assert.Equal(t, int64(1), countLogs(t), "standard tasks already have a submit-time consume log and must not synthesize another")
-	assert.Zero(t, task.Quota)
+	assert.True(t, task.Quota.IsZero())
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }
 
@@ -950,10 +971,10 @@ func TestRefundTaskQuota_AsyncImagePairsPreConsumeAndRefundLogs(t *testing.T) {
 	require.NoError(t, model.LOG_DB.Order("id").Find(&logs).Error)
 	require.Len(t, logs, 2)
 	assert.Equal(t, model.LogTypeConsume, logs[0].Type)
-	assert.Equal(t, preConsumed, logs[0].Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(logs[0].Quota), "log quota = %s", logs[0].Quota)
 	assert.Equal(t, model.LogTypeRefund, logs[1].Type)
-	assert.Equal(t, preConsumed, logs[1].Quota)
-	assert.Zero(t, logs[0].Quota-logs[1].Quota, "failed async image logs must have zero net consumption")
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(logs[1].Quota), "log quota = %s", logs[1].Quota)
+	assert.True(t, logs[0].Quota.Sub(logs[1].Quota).IsZero(), "failed async image logs must have zero net consumption")
 
 	var consumeOther map[string]interface{}
 	require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &consumeOther))
@@ -1060,7 +1081,7 @@ func TestRefundTaskQuota_FundingFailureKeepsAccountingAndPendingMarker(t *testin
 
 	assert.False(t, RefundTaskQuota(ctx, task, "subscription missing"))
 	assert.Equal(t, 5000, getUserQuota(t, userID))
-	assert.Equal(t, preConsumed, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(task.Quota))
 	assert.Equal(t, preConsumed, getTaskQuota(t, task.ID))
 	usedQuota, requestCount := getUserUsageAccounting(t, userID)
 	assert.Equal(t, preConsumed, usedQuota)
@@ -1089,7 +1110,7 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("adaptor adjustment"))
+	RecalculateTaskQuota(ctx, task, decimal.NewFromInt(int64(actualQuota)), common.NewMessage("adaptor adjustment"))
 
 	// User quota should decrease by the delta (1000 additional charge)
 	assert.Equal(t, initQuota-(actualQuota-preConsumed), getUserQuota(t, userID))
@@ -1103,13 +1124,13 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
 	// task.Quota should be updated to actualQuota
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(actualQuota)).Equal(task.Quota))
 
 	// Log type should be Consume (additional charge)
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeConsume, log.Type)
-	assert.Equal(t, actualQuota-preConsumed, log.Quota)
+	assert.True(t, decimal.NewFromInt(int64(actualQuota-preConsumed)).Equal(log.Quota), "log quota = %s", log.Quota)
 }
 
 func TestRecalculate_NegativeDelta(t *testing.T) {
@@ -1128,7 +1149,7 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("adaptor adjustment"))
+	RecalculateTaskQuota(ctx, task, decimal.NewFromInt(int64(actualQuota)), common.NewMessage("adaptor adjustment"))
 
 	// User quota should increase by abs(delta) = 2000 (refund overpayment)
 	assert.Equal(t, initQuota+(preConsumed-actualQuota), getUserQuota(t, userID))
@@ -1142,13 +1163,13 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
 	// task.Quota updated
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(actualQuota)).Equal(task.Quota))
 
 	// Log type should be Refund
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumed-actualQuota, log.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed-actualQuota)).Equal(log.Quota), "log quota = %s", log.Quota)
 }
 
 func TestRecalculate_ZeroDelta(t *testing.T) {
@@ -1162,7 +1183,7 @@ func TestRecalculate_ZeroDelta(t *testing.T) {
 
 	task := makeTask(userID, 0, preConsumed, 0, BillingSourceWallet, 0)
 
-	RecalculateTaskQuota(ctx, task, preConsumed, common.NewMessage("exact match"))
+	RecalculateTaskQuota(ctx, task, decimal.NewFromInt(int64(preConsumed)), common.NewMessage("exact match"))
 
 	// No change to user quota
 	assert.Equal(t, initQuota, getUserQuota(t, userID))
@@ -1183,14 +1204,14 @@ func TestRecalculate_ActualQuotaZero(t *testing.T) {
 	task := makeTask(userID, 0, preConsumed, 0, BillingSourceWallet, 0)
 	require.NoError(t, model.DB.Create(task).Error)
 
-	RecalculateTaskQuota(ctx, task, 0, common.NewMessage("zero actual"))
+	RecalculateTaskQuota(ctx, task, decimal.NewFromInt(0), common.NewMessage("zero actual"))
 
 	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
-	assert.Zero(t, task.Quota)
+	assert.True(t, task.Quota.IsZero())
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumed, log.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(log.Quota), "log quota = %s", log.Quota)
 }
 
 func TestRecalculate_RejectsNegativeActualQuota(t *testing.T) {
@@ -1202,10 +1223,10 @@ func TestRecalculate_RejectsNegativeActualQuota(t *testing.T) {
 	seedUser(t, userID, initQuota)
 	task := makeTask(userID, 0, preConsumed, 0, BillingSourceWallet, 0)
 
-	RecalculateTaskQuota(ctx, task, -1, common.NewMessage("invalid negative actual"))
+	RecalculateTaskQuota(ctx, task, decimal.NewFromInt(-1), common.NewMessage("invalid negative actual"))
 
 	assert.Equal(t, initQuota, getUserQuota(t, userID))
-	assert.Equal(t, preConsumed, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(task.Quota))
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
@@ -1227,7 +1248,7 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceSubscription, subID)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("subscription over-charge"))
+	RecalculateTaskQuota(ctx, task, decimal.NewFromInt(int64(actualQuota)), common.NewMessage("subscription over-charge"))
 
 	// Subscription used should decrease by delta (refund 3000)
 	assert.Equal(t, subUsed-int64(preConsumed-actualQuota), getSubscriptionUsed(t, subID))
@@ -1240,7 +1261,7 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 	assert.Equal(t, 1, requestCount)
 	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(actualQuota)).Equal(task.Quota))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
@@ -1272,7 +1293,7 @@ func simulatePollBilling(ctx context.Context, task *model.Task, newStatus model.
 		task.Progress = "100%"
 		task.FinishTime = 9999
 		task.FailReason = "upstream error"
-		if quota != 0 {
+		if !quota.IsZero() {
 			shouldRefund = true
 		}
 	default:
@@ -1294,7 +1315,7 @@ func simulatePollBilling(ctx context.Context, task *model.Task, newStatus model.
 	}
 
 	if shouldSettle && actualQuota > 0 {
-		RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("test settle"))
+		RecalculateTaskQuota(ctx, task, decimal.NewFromInt(int64(actualQuota)), common.NewMessage("test settle"))
 	}
 	if shouldRefund {
 		RefundTaskQuota(ctx, task, task.FailReason)
@@ -1324,7 +1345,7 @@ func TestCASGuardedRefund_Win(t *testing.T) {
 	var reloaded model.Task
 	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
 	assert.EqualValues(t, model.TaskStatusFailure, reloaded.Status)
-	assert.Zero(t, reloaded.Quota)
+	assert.True(t, reloaded.Quota.IsZero())
 
 	// Refund should have happened
 	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
@@ -1410,7 +1431,7 @@ func TestCASGuardedSettle_Win(t *testing.T) {
 	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
 
 	// task.Quota should be updated to actualQuota
-	assert.Equal(t, actualQuota, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(actualQuota)).Equal(task.Quota))
 }
 
 func TestNonTerminalUpdate_NoBilling(t *testing.T) {
@@ -1448,7 +1469,7 @@ func TestNonTerminalUpdate_NoBilling(t *testing.T) {
 // ===========================================================================
 
 type mockAdaptor struct {
-	adjustReturn int
+	adjustReturn decimal.Decimal
 }
 
 func (m *mockAdaptor) Init(_ *relaycommon.RelayInfo) {}
@@ -1458,7 +1479,7 @@ func (m *mockAdaptor) FetchTask(string, string, *model.Task, string) (*http.Resp
 func (m *mockAdaptor) ParseTaskResult(*model.Task, *http.Response, []byte) (*relaycommon.TaskInfo, error) {
 	return nil, nil
 }
-func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
+func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) decimal.Decimal {
 	return m.adjustReturn
 }
 
@@ -1481,7 +1502,7 @@ func TestSettle_PerCallBilling_SkipsAdaptorAdjust(t *testing.T) {
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 	task.PrivateData.BillingContext.PerCallBilling = true
 
-	adaptor := &mockAdaptor{adjustReturn: 2000}
+	adaptor := &mockAdaptor{adjustReturn: decimal.NewFromInt(2000)}
 	taskResult := &relaycommon.TaskInfo{Status: model.TaskStatusSuccess}
 
 	settled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
@@ -1490,7 +1511,7 @@ func TestSettle_PerCallBilling_SkipsAdaptorAdjust(t *testing.T) {
 	assert.False(t, settled)
 	assert.Equal(t, initQuota, getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, preConsumed, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(task.Quota))
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
@@ -1509,7 +1530,7 @@ func TestSettle_PerCallBilling_SkipsTotalTokens(t *testing.T) {
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 	task.PrivateData.BillingContext.PerCallBilling = true
 
-	adaptor := &mockAdaptor{adjustReturn: 0}
+	adaptor := &mockAdaptor{adjustReturn: decimal.NewFromInt(0)}
 	taskResult := &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, TotalTokens: 9999}
 
 	settled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
@@ -1518,7 +1539,7 @@ func TestSettle_PerCallBilling_SkipsTotalTokens(t *testing.T) {
 	assert.False(t, settled)
 	assert.Equal(t, initQuota, getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, preConsumed, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(task.Quota))
 	assert.Equal(t, int64(0), countLogs(t))
 }
 
@@ -1538,7 +1559,7 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 	// PerCallBilling defaults to false
 
-	adaptor := &mockAdaptor{adjustReturn: adaptorQuota}
+	adaptor := &mockAdaptor{adjustReturn: decimal.NewFromInt(int64(adaptorQuota))}
 	taskResult := &relaycommon.TaskInfo{Status: model.TaskStatusSuccess}
 
 	settled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
@@ -1547,7 +1568,7 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 	assert.True(t, settled)
 	assert.Equal(t, initQuota+(preConsumed-adaptorQuota), getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain+(preConsumed-adaptorQuota), getTokenRemainQuota(t, tokenID))
-	assert.Equal(t, adaptorQuota, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(adaptorQuota)).Equal(task.Quota))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
@@ -1567,7 +1588,7 @@ func TestSettle_TieredEvaluationFailureKeepsPreConsumedCharge(t *testing.T) {
 		ExprString:       `tier("broken",`,
 		ExprHash:         billingexpr.ExprHashString(`tier("broken",`),
 		GroupRatio:       1,
-		QuotaPerUnit:     1_000,
+		BillingRate: 1,
 		ExprVersion:      1,
 		TaskUsageBilling: true,
 	}
@@ -1575,7 +1596,7 @@ func TestSettle_TieredEvaluationFailureKeepsPreConsumedCharge(t *testing.T) {
 	settled := settleTaskBillingOnComplete(ctx, &mockAdaptor{}, task, &relaycommon.TaskInfo{Status: model.TaskStatusFailure})
 
 	assert.True(t, settled)
-	assert.Equal(t, preConsumed, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(task.Quota))
 	assert.Equal(t, initialQuota, getUserQuota(t, userID))
 	assert.Equal(t, int64(0), countLogs(t))
 }
@@ -1595,7 +1616,7 @@ func TestSettle_TieredFailureReturnsFalseForCallerRefund(t *testing.T) {
 		ExprString:       expression,
 		ExprHash:         billingexpr.ExprHashString(expression),
 		GroupRatio:       1,
-		QuotaPerUnit:     1,
+		BillingRate: 1,
 		ExprVersion:      1,
 		TaskUsageBilling: true,
 		UsageFacts:       map[string]any{"seconds": float64(5), "clips": float64(2)},
@@ -1604,13 +1625,13 @@ func TestSettle_TieredFailureReturnsFalseForCallerRefund(t *testing.T) {
 
 	settled := settleTaskBillingOnComplete(
 		ctx,
-		&mockAdaptor{adjustReturn: 1},
+		&mockAdaptor{adjustReturn: decimal.NewFromInt(1)},
 		task,
 		&relaycommon.TaskInfo{Status: model.TaskStatusFailure, UsageFacts: map[string]any{"seconds": float64(8)}},
 	)
 
 	assert.False(t, settled)
-	assert.Equal(t, preConsumed, task.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumed)).Equal(task.Quota))
 	assert.Equal(t, map[string]any{"seconds": float64(5), "clips": float64(2)}, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
 	assert.Equal(t, "base", task.PrivateData.BillingContext.TieredSnapshot.EstimatedTier)
 	assert.Equal(t, initialQuota, getUserQuota(t, userID))
@@ -1632,7 +1653,7 @@ func TestSettle_TieredSuccessStillRecomputes(t *testing.T) {
 		ExprString:       expression,
 		ExprHash:         billingexpr.ExprHashString(expression),
 		GroupRatio:       1,
-		QuotaPerUnit:     1,
+		BillingRate: 1,
 		ExprVersion:      1,
 		TaskUsageBilling: true,
 		UsageFacts:       map[string]any{"seconds": float64(5), "clips": float64(2)},
@@ -1641,13 +1662,13 @@ func TestSettle_TieredSuccessStillRecomputes(t *testing.T) {
 
 	settled := settleTaskBillingOnComplete(
 		ctx,
-		&mockAdaptor{adjustReturn: 1},
+		&mockAdaptor{adjustReturn: decimal.NewFromInt(1)},
 		task,
 		&relaycommon.TaskInfo{Status: model.TaskStatusSuccess, UsageFacts: map[string]any{"seconds": float64(8)}},
 	)
 
 	assert.True(t, settled)
-	assert.Equal(t, 28, task.Quota)
+	assert.True(t, decimal.NewFromInt(28).Equal(task.Quota))
 	assert.Equal(t, map[string]any{"seconds": float64(8), "clips": float64(2)}, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
 	assert.Equal(t, "base", task.PrivateData.BillingContext.TieredSnapshot.EstimatedTier)
 	assert.Equal(t, initialQuota+(preConsumed-28), getUserQuota(t, userID))
@@ -1705,7 +1726,7 @@ func TestSettle_TieredUsageFactsMergeCompletionOverSubmission(t *testing.T) {
 				ExprString:       expression,
 				ExprHash:         billingexpr.ExprHashString(expression),
 				GroupRatio:       1,
-				QuotaPerUnit:     1,
+				BillingRate: 1,
 				ExprVersion:      1,
 				TaskUsageBilling: true,
 				UsageFacts:       submissionFacts,
@@ -1720,7 +1741,7 @@ func TestSettle_TieredUsageFactsMergeCompletionOverSubmission(t *testing.T) {
 			)
 
 			assert.True(t, settled)
-			assert.Equal(t, testCase.expectedQuota, task.Quota)
+			assert.True(t, decimal.NewFromInt(int64(testCase.expectedQuota)).Equal(task.Quota))
 			assert.Equal(t, map[string]any{"seconds": float64(5), "clips": float64(2)}, submissionFacts)
 			require.NotNil(t, task.PrivateData.BillingContext.TieredSnapshot)
 			assert.Equal(t, testCase.expectedFacts, task.PrivateData.BillingContext.TieredSnapshot.UsageFacts)
@@ -1754,7 +1775,7 @@ func TestSettle_TieredSnapshotWriteBackUsesSettledFactsAndMatchedTier(t *testing
 		ExprString:       expression,
 		ExprHash:         billingexpr.ExprHashString(expression),
 		GroupRatio:       1,
-		QuotaPerUnit:     1,
+		BillingRate: 1,
 		ExprVersion:      1,
 		TaskUsageBilling: true,
 		UsageFacts:       map[string]any{"resolution": "720P", "seconds": float64(5)},
@@ -1776,7 +1797,7 @@ func TestSettle_TieredSnapshotWriteBackUsesSettledFactsAndMatchedTier(t *testing
 	require.NotNil(t, snap)
 	assert.Equal(t, map[string]any{"resolution": "1080P", "seconds": float64(5)}, snap.UsageFacts)
 	assert.Equal(t, "1080P", snap.EstimatedTier)
-	assert.Equal(t, 50, task.Quota)
+	assert.True(t, decimal.NewFromInt(50).Equal(task.Quota))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
@@ -1804,26 +1825,26 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 		totalTokens      int
 		completionTokens int
 		wantSettled      bool
-		wantQuota        int
+		wantMoney        string
 	}{
 		{
 			name:             "total tokens still win when both are present",
 			totalTokens:      80,
 			completionTokens: 20,
 			wantSettled:      true,
-			wantQuota:        80,
+			wantMoney:        "0.00016",
 		},
 		{
 			name:             "completion tokens trigger recalc when total is zero",
 			totalTokens:      0,
 			completionTokens: 80,
 			wantSettled:      true,
-			wantQuota:        80,
+			wantMoney:        "0.00016",
 		},
 		{
 			name:        "neither token count skips recalc",
 			wantSettled: false,
-			wantQuota:   50,
+			wantMoney:   "50",
 		},
 	}
 
@@ -1849,7 +1870,7 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 			)
 
 			assert.Equal(t, testCase.wantSettled, settled)
-			assert.Equal(t, testCase.wantQuota, task.Quota)
+			assert.True(t, decimal.RequireFromString(testCase.wantMoney).Equal(task.Quota), "quota = %s want %s", task.Quota, testCase.wantMoney)
 		})
 	}
 }

@@ -25,10 +25,20 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+// quotaMoneyForTest converts historical quota-unit expectations to base money
+// (money = units / 500000, 8dp) for assertions. New code uses USD directly.
+func quotaMoneyForTest(t *testing.T, units int) decimal.Decimal {
+	t.Helper()
+	m, clamp := common.MoneyFromDecimalChecked(decimal.NewFromInt(int64(units)).Div(decimal.NewFromInt(500000)))
+	require.Nil(t, clamp)
+	return m
+}
 
 func setupRelayChannelDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -111,10 +121,10 @@ func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
 	t.Cleanup(server.Close)
 	channel := &model.Channel{Name: "realtime-refund", Type: constant.ChannelTypeGemini, Key: "channel-key", BaseURL: &server.URL}
 	require.NoError(t, database.Create(channel).Error)
-	require.NoError(t, database.Create(&model.User{Id: 7, Username: "realtime-owner", Quota: 100}).Error)
+	require.NoError(t, database.Create(&model.User{Id: 7, Username: "realtime-owner", Quota: decimal.NewFromInt(100)}).Error)
 	task := &model.Task{
 		TaskID: "public-task", Platform: constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeGemini)),
-		UserId: 7, ChannelId: channel.Id, Quota: 1000,
+		UserId: 7, ChannelId: channel.Id, Quota: decimal.NewFromInt(1000),
 		Status: model.TaskStatusInProgress, Progress: "50%",
 		PrivateData: model.TaskPrivateData{
 			Key: "channel-key", UpstreamTaskID: base64.RawURLEncoding.EncodeToString([]byte("operations/task-1")),
@@ -128,10 +138,10 @@ func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
 	require.NoError(t, database.First(&stored, task.ID).Error)
 	assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
 	assert.Equal(t, "blocked by safety", stored.FailReason)
-	assert.Zero(t, stored.Quota, "the failed task is refunded")
+	assert.True(t, stored.Quota.IsZero(), "the failed task is refunded: got %s", stored.Quota)
 	var user model.User
 	require.NoError(t, database.First(&user, 7).Error)
-	assert.Equal(t, 1100, user.Quota)
+	assert.True(t, decimal.NewFromInt(1100).Equal(user.Quota), "quota = %s", user.Quota)
 }
 
 func TestApplyChannelPinPreservesOriginTasksAndRetryMode(t *testing.T) {
@@ -403,7 +413,7 @@ export function extractUsage(){return {old_units:2};}
 				assert.Equal(t, billingexpr.ExprHashString(testCase.wantExpr), info.TieredBillingSnapshot.ExprHash)
 				assert.NotEqual(t, "model_price_error", taskErr.Code)
 				if testCase.wantExpr == legacyExpr {
-					assert.Equal(t, 4*common.QuotaPerUnit, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup)
+					require.True(t, decimal.NewFromInt(4).Equal(info.TieredBillingSnapshot.EstimatedMoneyBeforeGroup), "money = %s", info.TieredBillingSnapshot.EstimatedMoneyBeforeGroup)
 				}
 			} else {
 				assert.Nil(t, info.TieredBillingSnapshot)
@@ -489,7 +499,7 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, float64(4), usage[field])
 			assert.Equal(t, float64(2), info.TieredBillingSnapshot.UsageFacts[field])
-			assert.Equal(t, 2*info.TieredBillingSnapshot.EstimatedQuotaAfterGroup, result.ActualQuotaAfterGroup)
+			require.True(t, info.TieredBillingSnapshot.EstimatedMoneyAfterGroup.Mul(decimal.NewFromInt(2)).Equal(result.ActualMoneyAfterGroup), "money %s", result.ActualMoneyAfterGroup)
 			assert.Equal(t, tc.wantExpr, info.TieredBillingSnapshot.ExprString)
 		})
 	}
@@ -503,22 +513,22 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedPrices)) })
 	for _, tc := range []struct {
 		name, expression, override          string
-		ordinaryQuota, taskQuota, taskFinal int
+		ordinaryQuota, taskQuota, taskFinal string
 		wantError                           string
 		alias, shared, legacy               bool
 	}{
-		{name: "task usage price is rejected by ordinary relay", expression: taskExpr, taskQuota: 50000, taskFinal: 75000, wantError: "task usage expression"},
-		{name: "enum fallback cannot silently bill zero", expression: `u("output_image_type") == "2k" ? tier("2k", u("image_count") * 0.08) : tier("1k", 0.04)`, taskQuota: 20000, taskFinal: 20000, wantError: "task usage expression"},
-		{name: "unselected usage branch is rejected", expression: `true ? tier("flat", 0.04) : tier("images", u("image_count"))`, taskQuota: 20000, taskFinal: 20000, wantError: "task usage expression"},
-		{name: "dynamic usage key is rejected", expression: `tier("images", u(u("unit")) * 0.05)`, taskQuota: 50000, taskFinal: 75000, wantError: "task usage expression"},
-		{name: "plain task USD price is ambiguous", expression: `tier("flat", 0.04)`, taskQuota: 20000, taskFinal: 20000, wantError: "shares its billing expression"},
-		{name: "alias retains task USD price", expression: `tier("flat", 0.04)`, taskQuota: 20000, taskFinal: 20000, wantError: "shares its billing expression", alias: true},
-		{name: "per image relay and plugin overrides", expression: ordinaryExpr, override: taskExpr, ordinaryQuota: 40000, taskQuota: 50000, taskFinal: 75000},
-		{name: "mapped plugin override", expression: ordinaryExpr, override: taskExpr, ordinaryQuota: 40000, taskQuota: 50000, taskFinal: 75000, alias: true},
-		{name: "token relay and plugin overrides", expression: `tier("tokens", p * 2)`, override: taskExpr, ordinaryQuota: 1000, taskQuota: 50000, taskFinal: 75000},
-		{name: "ordinary constant has ordinary units with plugin override", expression: `tier("flat", 80000)`, override: taskExpr, ordinaryQuota: 40000, taskQuota: 50000, taskFinal: 75000},
-		{name: "another plugin still inherits task USD units", expression: `tier("flat", 0.04)`, override: taskExpr, taskQuota: 50000, taskFinal: 75000, wantError: "shares its billing expression", shared: true},
-		{name: "legacy per image pricing stays shared", ordinaryQuota: 40000, taskQuota: 40000, legacy: true},
+		{name: "task usage price is rejected by ordinary relay", expression: taskExpr, taskQuota: "0.1", taskFinal: "0.15", wantError: "task usage expression"},
+		{name: "enum fallback cannot silently bill zero", expression: `u("output_image_type") == "2k" ? tier("2k", u("image_count") * 0.08) : tier("1k", 0.04)`, taskQuota: "0.04", taskFinal: "0.04", wantError: "task usage expression"},
+		{name: "unselected usage branch is rejected", expression: `true ? tier("flat", 0.04) : tier("images", u("image_count"))`, taskQuota: "0.04", taskFinal: "0.04", wantError: "task usage expression"},
+		{name: "dynamic usage key is rejected", expression: `tier("images", u(u("unit")) * 0.05)`, taskQuota: "0.1", taskFinal: "0.15", wantError: "task usage expression"},
+		{name: "plain task USD price is ambiguous", expression: `tier("flat", 0.04)`, taskQuota: "0.04", taskFinal: "0.04", wantError: "shares its billing expression"},
+		{name: "alias retains task USD price", expression: `tier("flat", 0.04)`, taskQuota: "0.04", taskFinal: "0.04", wantError: "shares its billing expression", alias: true},
+		{name: "per image relay and plugin overrides", expression: ordinaryExpr, override: taskExpr, ordinaryQuota: "0.08", taskQuota: "0.1", taskFinal: "0.15"},
+		{name: "mapped plugin override", expression: ordinaryExpr, override: taskExpr, ordinaryQuota: "0.08", taskQuota: "0.1", taskFinal: "0.15", alias: true},
+		{name: "token relay and plugin overrides", expression: `tier("tokens", p * 2)`, override: taskExpr, ordinaryQuota: "0.002", taskQuota: "0.1", taskFinal: "0.15"},
+		{name: "ordinary constant has ordinary units with plugin override", expression: `tier("flat", 80000)`, override: taskExpr, ordinaryQuota: "0.08", taskQuota: "0.1", taskFinal: "0.15"},
+		{name: "another plugin still inherits task USD units", expression: `tier("flat", 0.04)`, override: taskExpr, taskQuota: "0.1", taskFinal: "0.15", wantError: "shares its billing expression", shared: true},
+		{name: "legacy per image pricing stays shared", ordinaryQuota: "0.08", taskQuota: "0.08", legacy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveBillingConfig(t)
@@ -573,7 +583,7 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 				assert.Nil(t, ordinary.Billing, "pricing must fail before reservation")
 			} else {
 				require.NoError(t, err)
-				assert.Equal(t, tc.ordinaryQuota, ordinaryPrice.QuotaToPreConsume)
+				require.True(t, decimal.RequireFromString(tc.ordinaryQuota).Equal(ordinaryPrice.MoneyToPreConsume), "money = %s want %s", ordinaryPrice.MoneyToPreConsume, tc.ordinaryQuota)
 			}
 
 			pluginContext, task := newTaskSubmitContext(t, name, mapping)
@@ -583,7 +593,7 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 			_, taskErr := RelayTaskSubmit(pluginContext, task)
 			require.NotNil(t, taskErr) // This fixture stops at reservation, before upstream submission.
 			assert.NotEqual(t, "model_price_error", taskErr.Code)
-			assert.Equal(t, tc.taskQuota, task.PriceData.Quota)
+			require.True(t, decimal.RequireFromString(tc.taskQuota).Equal(task.PriceData.MoneyAmount), "money = %s want %s", task.PriceData.MoneyAmount, tc.taskQuota)
 			if tc.legacy {
 				assert.Nil(t, task.TieredBillingSnapshot)
 				assert.Nil(t, ordinary.TieredBillingSnapshot)
@@ -597,7 +607,7 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 			}))
 			settlement, _, err := service.EvaluateTaskCompletionUsage(task.TieredBillingSnapshot, map[string]any{"image_count": float64(3)})
 			require.NoError(t, err)
-			assert.Equal(t, tc.taskFinal, settlement.ActualQuotaAfterGroup)
+			require.True(t, decimal.RequireFromString(tc.taskFinal).Equal(settlement.ActualMoneyAfterGroup), "money = %s want %s", settlement.ActualMoneyAfterGroup, tc.taskFinal)
 			if tc.wantError != "" {
 				return
 			}
@@ -605,7 +615,7 @@ func TestSharedEndpointBillingKeepsOrdinaryAndPluginPricesSeparate(t *testing.T)
 			assert.False(t, ordinary.TieredBillingSnapshot.TaskUsageBilling)
 			settlement, err = billingexpr.ComputeTieredQuotaWithRequest(ordinary.TieredBillingSnapshot, billingexpr.TokenParams{P: 1000, Len: 1000}, *ordinary.BillingRequestInput)
 			require.NoError(t, err)
-			assert.Equal(t, tc.ordinaryQuota, settlement.ActualQuotaAfterGroup)
+			require.True(t, decimal.RequireFromString(tc.ordinaryQuota).Equal(settlement.ActualMoneyAfterGroup), "money = %s want %s", settlement.ActualMoneyAfterGroup, tc.ordinaryQuota)
 		})
 	}
 }
@@ -628,27 +638,27 @@ func TestRelayTaskSubmitPricesModelsAPluginAlsoRelays(t *testing.T) {
 	for _, tc := range []struct {
 		name, relay, price, ratio, expr, override string
 		// The chat side is checked when chatQuota or chatErr is set.
-		chatQuota         int
+		chatQuota         string
 		chatErr           string
 		taskErr, taskExpr string
-		taskQuota         int
+		taskQuota         string
 	}{
-		{name: "per-call price prices chat and tasks", relay: chatRoute, price: "0.04", chatQuota: 20000, taskQuota: 40000},
-		{name: "token ratio alone leaves tasks unpriced", relay: chatRoute, ratio: "10", chatQuota: 10000, taskErr: notConfigured},
-		{name: "token expression is the chat price", relay: chatRoute, expr: tokenExpr, chatQuota: 1000, taskErr: notConfigured},
+		{name: "per-call price prices chat and tasks", relay: chatRoute, price: "0.04", chatQuota: "0.04", taskQuota: "0.08"},
+		{name: "token ratio alone leaves tasks unpriced", relay: chatRoute, ratio: "10", chatQuota: "0.02", taskErr: notConfigured},
+		{name: "token expression is the chat price", relay: chatRoute, expr: tokenExpr, chatQuota: "0.002", taskErr: notConfigured},
 		{name: "constant expression is the chat price", relay: chatRoute, expr: `tier("flat", 0.04)`, taskErr: notConfigured},
-		{name: "usage expression prices tasks only", relay: chatRoute, expr: usageExpr, chatErr: "task usage expression", taskExpr: usageExpr, taskQuota: 300000},
-		{name: "plugin price splits a chat price", relay: chatRoute, expr: tokenExpr, override: usageExpr, chatQuota: 1000, taskExpr: usageExpr, taskQuota: 300000},
-		{name: "plugin price splits a token ratio", relay: chatRoute, ratio: "10", override: usageExpr, taskExpr: usageExpr, taskQuota: 300000},
+		{name: "usage expression prices tasks only", relay: chatRoute, expr: usageExpr, chatErr: "task usage expression", taskExpr: usageExpr, taskQuota: "0.6"},
+		{name: "plugin price splits a chat price", relay: chatRoute, expr: tokenExpr, override: usageExpr, chatQuota: "0.002", taskExpr: usageExpr, taskQuota: "0.6"},
+		{name: "plugin price splits a token ratio", relay: chatRoute, ratio: "10", override: usageExpr, taskExpr: usageExpr, taskQuota: "0.6"},
 		{name: "plugin price reading token counts is rejected", expr: usageExpr, override: `tier("tokens", p * 2 + u("seconds"))`, taskErr: notConfigured},
 		{name: "task model token expression no longer bills zero", expr: tokenExpr, taskErr: notConfigured},
 		// image_count is the chat request's image count: a task would read 1.
 		{name: "task model image count expression no longer bills one image", expr: `tier("images", image_count * 0.04)`, taskErr: notConfigured},
 		{name: "plugin price reading image count is rejected", expr: usageExpr, override: `tier("images", image_count * 0.04 + u("seconds"))`, taskErr: notConfigured},
-		{name: "task model token ratio keeps the legacy per-call price", ratio: "10", taskQuota: 5000000},
-		{name: "task model constant expression is a task price", expr: `tier("flat", 0.04)`, taskExpr: `tier("flat", 0.04)`, taskQuota: 20000},
-		{name: "model list route does not relay the model", relay: `[{incoming_path:"/v1/models",upstream_path:"/v1/models"}]`, ratio: "10", taskQuota: 5000000},
-		{name: "route for other models does not relay this one", relay: `[{incoming_path:"/v1/chat/completions",upstream_path:"/v1/chat/completions",models:["other-model"]}]`, expr: `tier("flat", 0.04)`, taskExpr: `tier("flat", 0.04)`, taskQuota: 20000},
+		{name: "task model token ratio keeps the legacy per-call price", ratio: "10", taskQuota: "10"},
+		{name: "task model constant expression is a task price", expr: `tier("flat", 0.04)`, taskExpr: `tier("flat", 0.04)`, taskQuota: "0.04"},
+		{name: "model list route does not relay the model", relay: `[{incoming_path:"/v1/models",upstream_path:"/v1/models"}]`, ratio: "10", taskQuota: "10"},
+		{name: "route for other models does not relay this one", relay: `[{incoming_path:"/v1/chat/completions",upstream_path:"/v1/chat/completions",models:["other-model"]}]`, expr: `tier("flat", 0.04)`, taskExpr: `tier("flat", 0.04)`, taskQuota: "0.04"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveBillingConfig(t)
@@ -684,7 +694,7 @@ func TestRelayTaskSubmitPricesModelsAPluginAlsoRelays(t *testing.T) {
 			plugin, err := registry.Register(source, pluginruntime.Options{})
 			require.NoError(t, err)
 
-			if tc.chatQuota != 0 || tc.chatErr != "" {
+			if tc.chatQuota != "" || tc.chatErr != "" {
 				chatContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 				chatContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 				chatContext.Request.Header.Set("Accept-Language", "en")
@@ -697,7 +707,7 @@ func TestRelayTaskSubmitPricesModelsAPluginAlsoRelays(t *testing.T) {
 					require.ErrorContains(t, err, tc.chatErr)
 				} else {
 					require.NoError(t, err)
-					assert.Equal(t, tc.chatQuota, chatPrice.QuotaToPreConsume)
+					require.True(t, decimal.RequireFromString(tc.chatQuota).Equal(chatPrice.MoneyToPreConsume), "money = %s want %s", chatPrice.MoneyToPreConsume, tc.chatQuota)
 				}
 			}
 
@@ -716,7 +726,7 @@ func TestRelayTaskSubmitPricesModelsAPluginAlsoRelays(t *testing.T) {
 				return
 			}
 			assert.NotEqual(t, "model_price_error", taskErr.Code, "submission error: %+v", taskErr)
-			assert.Equal(t, tc.taskQuota, info.PriceData.Quota)
+			require.True(t, decimal.RequireFromString(tc.taskQuota).Equal(info.PriceData.MoneyAmount), "money = %s want %s", info.PriceData.MoneyAmount, tc.taskQuota)
 			if tc.taskExpr == "" {
 				assert.Nil(t, info.TieredBillingSnapshot)
 				return
@@ -768,7 +778,7 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 			info.UserGroup, info.UsingGroup = "default", "default"
 			info.OriginModelName = "declared-model"
 			// An existing reservation stands in for the wallet so the fixture reaches the upstream call.
-			info.Billing = &imageReservation{limit: 1 << 30}
+			info.Billing = &imageReservation{held: decimal.Zero, limit: quotaMoneyForTest(t, 1<<30)}
 			pinMappingOrderPlugin(t, c, source)
 
 			result, taskErr := RelayTaskSubmit(c, info)
@@ -806,11 +816,12 @@ export function extractUsage() { return {seconds:2}; }
 	for _, tc := range []struct {
 		name, perCallPrice, wantCode string
 		expressions                  map[string]string
-		wallet, wantQuota            int
+		wallet                       int
+		wantQuota                    string
 		wantSubmitted                []string
 	}{
-		{name: "per-call plugin drops the previous expression", expressions: map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.02)`}, perCallPrice: `{"declared-model":0.04}`, wallet: 1 << 30, wantQuota: 40000, wantSubmitted: []string{"a", "b"}},
-		{name: "pricier plugin is held before submission", expressions: pricier, perCallPrice: `{}`, wallet: 1 << 30, wantQuota: 400000, wantSubmitted: []string{"a", "b"}},
+		{name: "per-call plugin drops the previous expression", expressions: map[string]string{"retry-a::declared-model": `tier("a", u("seconds") * 0.02)`}, perCallPrice: `{"declared-model":0.04}`, wallet: 1 << 30, wantQuota: "0.08", wantSubmitted: []string{"a", "b"}},
+		{name: "pricier plugin is held before submission", expressions: pricier, perCallPrice: `{}`, wallet: 1 << 30, wantQuota: "0.8", wantSubmitted: []string{"a", "b"}},
 		{name: "unaffordable plugin is never submitted", expressions: pricier, perCallPrice: `{}`, wallet: 100000, wantCode: "insufficient_user_quota", wantSubmitted: []string{"a"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -833,9 +844,9 @@ export function extractUsage() { return {seconds:2}; }
 			}
 			// The fake stands in for the session the first attempt created; its
 			// limit is the most the wallet can hold.
-			billing := &imageReservation{limit: tc.wallet}
+			billing := &imageReservation{held: decimal.Zero, limit: quotaMoneyForTest(t, tc.wallet)}
 			var submitted []string
-			var heldAtSubmit []int
+			var heldAtSubmit []decimal.Decimal
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				attempt, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 				submitted = append(submitted, attempt)
@@ -875,8 +886,8 @@ export function extractUsage() { return {seconds:2}; }
 				return
 			}
 			require.Nil(t, taskErr, "submission error: %+v", taskErr)
-			assert.Equal(t, tc.wantQuota, result.Quota)
-			assert.Equal(t, tc.wantQuota, heldAtSubmit[1], "plugin B must not see the request before its price is held")
+			require.True(t, decimal.RequireFromString(tc.wantQuota).Equal(result.Money), "money = %s want %s", result.Money, tc.wantQuota)
+			require.True(t, decimal.RequireFromString(tc.wantQuota).Equal(heldAtSubmit[1]), "plugin B must not see the request before its price is held: got %s", heldAtSubmit[1])
 			if tc.perCallPrice != `{}` {
 				assert.Nil(t, info.TieredBillingSnapshot, "a per-call plugin must not settle with the previous plugin's expression")
 				return

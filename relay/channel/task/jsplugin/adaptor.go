@@ -33,6 +33,7 @@ import (
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // requestDescriptor is the request a request-building hook returns.
@@ -243,20 +244,20 @@ func (a *TaskAdaptor) AdjustBillingOnSubmit(info *relaycommon.RelayInfo, taskDat
 	return ratios
 }
 
-func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, result *relaycommon.TaskInfo) int {
+func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, result *relaycommon.TaskInfo) decimal.Decimal {
 	if !a.hasHook(context.Background(), "extractUsageOnComplete") {
-		return 0
+		return decimal.Zero
 	}
 	facts, rejected, err := a.callCompletionUsage(context.Background(), jsonValue(task), jsonValue(result))
 	if err != nil || rejected != nil {
-		return 0
+		return decimal.Zero
 	}
 	if task == nil {
 		a.applyCompletionUsageFacts(result, facts)
-		return 0
+		return decimal.Zero
 	}
 	a.applyCompletionUsageFacts(result, facts, task.Properties.UpstreamModelName, task.Properties.OriginModelName)
-	return 0
+	return decimal.Zero
 }
 
 func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
@@ -1767,7 +1768,7 @@ func (a *TaskAdaptor) validatedCompletionUsageFacts(facts any, models ...string)
 			if !numeric || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
 				return nil, fmt.Errorf("plugin usage value must be a finite non-negative number")
 			}
-			validated[key] = float64(common.QuotaFromFloat(number))
+			validated[key] = float64(int(math.Min(number, float64(math.MaxInt32))))
 		default:
 			if number, numeric := usageNumber(value); numeric {
 				validated[key] = number
@@ -1802,10 +1803,10 @@ func validateUsageValue(value any, schema pluginruntime.UsageFieldSchema) (float
 		if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
 			return 0, fmt.Errorf("plugin usage value must be a finite non-negative number")
 		}
-		// Bound-check with QuotaFromFloatChecked (int32 saturation) but keep
+		// Bound-check with int32 saturation but keep
 		// the original fractional part so credit facts like 3.5 survive.
-		if quota, clamp := common.QuotaFromFloatChecked(number); clamp != nil {
-			return float64(quota), nil
+		if number > float64(math.MaxInt32) || number < float64(math.MinInt32) {
+			return float64(int(math.Max(math.Min(number, float64(math.MaxInt32)), float64(math.MinInt32)))), nil
 		}
 		return number, nil
 	}
@@ -1981,12 +1982,18 @@ func positiveInt(value any) int {
 		if number <= 0 {
 			return 0
 		}
-		return common.QuotaFromFloat(float64(number))
+		if number > math.MaxInt32 {
+			return math.MaxInt32
+		}
+		return int(number)
 	case float64:
 		if number <= 0 {
 			return 0
 		}
-		return common.QuotaFromFloat(number)
+		if number > float64(math.MaxInt32) {
+			return math.MaxInt32
+		}
+		return int(number)
 	default:
 		return 0
 	}

@@ -7954,6 +7954,13 @@
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
     "Plugin routes": "Plugin routes",
-    "{{on}} of {{total}} on": "{{on}} of {{total}} on"
+    "{{on}} of {{total}} on": "{{on}} of {{total}} on",
+    "Base Currency Symbol": "Base Currency Symbol",
+    "Base currency symbol is required": "Base currency symbol is required",
+    "Billing Rate": "Billing Rate",
+    "Prefix used when displaying balances": "Prefix used when displaying balances",
+    "USD to base currency multiplier for billing": "USD to base currency multiplier for billing",
+    "e.g. $": "e.g. $",
+    "e.g. 7 means 1 USD = 7 base units": "e.g. 7 means 1 USD = 7 base units"
   }
 }

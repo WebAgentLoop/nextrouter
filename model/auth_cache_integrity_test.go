@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -62,11 +63,11 @@ func TestAuthCacheIntegrityDatabaseMatrix(t *testing.T) {
 			useUserCacheMiniRedis(t)
 
 			user := User{Username: "cache-integrity-user", AffCode: "cache-int", Role: common.RoleCommonUser,
-				Status: common.UserStatusEnabled, AuthVersion: 1, Group: "default", Quota: 100}
+				Status: common.UserStatusEnabled, AuthVersion: 1, Group: "default", Quota: decimal.NewFromInt(100)}
 			require.NoError(t, DB.Create(&user).Error)
 			t.Cleanup(func() { assert.NoError(t, db.Unscoped().Delete(&user).Error) })
 			require.NoError(t, populateUserCache(user))
-			quotaResult, err := cacheApplyUserQuotaDelta(user.Id, -70)
+			quotaResult, err := cacheApplyUserQuotaDelta(user.Id, common.MoneyToMinor(decimal.NewFromInt(70).Neg()))
 			require.NoError(t, err)
 			require.Equal(t, cacheQuotaOK, quotaResult)
 
@@ -90,7 +91,7 @@ func TestAuthCacheIntegrityDatabaseMatrix(t *testing.T) {
 					assert.Equal(t, user.Status, loaded.Status)
 					cached, err := cacheGetUserBase(user.Id)
 					require.NoError(t, err)
-					assert.Equal(t, 30, cached.Quota)
+					assert.True(t, decimal.NewFromInt(30).Equal(cached.Quota), "quota = %s", cached.Quota)
 				}
 				require.NoError(t, common.RDB.HSet(t.Context(), getUserCacheKey(user.Id), "Role", common.RoleRootUser).Err())
 				require.NoError(t, DB.Model(&User{}).Where("id = ?", user.Id).Update("group", "paid").Error)
@@ -99,18 +100,18 @@ func TestAuthCacheIntegrityDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, common.RoleCommonUser, cached.Role)
 				assert.Equal(t, "paid", cached.Group)
-				assert.Equal(t, 30, cached.Quota)
+				assert.True(t, decimal.NewFromInt(30).Equal(cached.Quota), "quota = %s", cached.Quota)
 			})
 
 			allowIPs := "192.168.0.0/16"
 			token := Token{UserId: user.Id, Key: "cache-integrity-token", Status: common.TokenStatusEnabled,
-				ExpiredTime: -1, RemainQuota: 100, ModelLimitsEnabled: true, ModelLimits: "allowed-model",
+				ExpiredTime: -1, RemainQuota: decimal.NewFromInt(100), ModelLimitsEnabled: true, ModelLimits: "allowed-model",
 				AllowIps: &allowIPs, Group: "auto", AutoGroups: `["default"]`}
 			require.NoError(t, DB.Create(&token).Error)
 			t.Cleanup(func() { assert.NoError(t, db.Unscoped().Delete(&token).Error) })
 			_, err = GetTokenByKey(token.Key, false)
 			require.NoError(t, err)
-			quotaResult, err = cacheTryReserveTokenQuota(token.Id, token.Key, 70)
+			quotaResult, err = cacheTryReserveTokenQuota(token.Id, token.Key, common.MoneyToMinor(decimal.NewFromInt(70)))
 			require.NoError(t, err)
 			require.Equal(t, cacheQuotaOK, quotaResult)
 
@@ -142,8 +143,8 @@ func TestAuthCacheIntegrityDatabaseMatrix(t *testing.T) {
 					assert.False(t, cached.CrossGroupRetry)
 					assert.Equal(t, token.Status, cached.Status)
 					assert.Equal(t, token.ExpiredTime, cached.ExpiredTime)
-					assert.Equal(t, 30, cached.RemainQuota)
-					assert.Equal(t, 70, cached.UsedQuota)
+					assert.True(t, decimal.NewFromInt(30).Equal(cached.RemainQuota), "remain = %s", cached.RemainQuota)
+					assert.True(t, decimal.NewFromInt(70).Equal(cached.UsedQuota), "used = %s", cached.UsedQuota)
 					assert.Positive(t, cached.AccessedTime)
 				}
 			})
@@ -228,15 +229,15 @@ func TestAuthCacheIntegrityDatabaseMatrix(t *testing.T) {
 					done <- err
 				}()
 				<-snapshotRead
-				result, err := cacheTryReserveTokenQuota(token.Id, token.Key, 10)
+				result, err := cacheTryReserveTokenQuota(token.Id, token.Key, common.MoneyToMinor(decimal.NewFromInt(10)))
 				require.NoError(t, err)
 				require.Equal(t, cacheQuotaOK, result)
 				releaseRepair <- struct{}{}
 				require.NoError(t, <-done)
 				cached, err := cacheGetTokenByKey(token.Key)
 				require.NoError(t, err)
-				assert.Equal(t, 20, cached.RemainQuota)
-				assert.Equal(t, 80, cached.UsedQuota)
+				assert.True(t, decimal.NewFromInt(20).Equal(cached.RemainQuota), "remain = %s", cached.RemainQuota)
+				assert.True(t, decimal.NewFromInt(80).Equal(cached.UsedQuota), "used = %s", cached.UsedQuota)
 			})
 
 			t.Run("cross_identity_copy_and_database_failure", func(t *testing.T) {
@@ -292,11 +293,11 @@ func TestAuthCacheIntegrityDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				cachedUser, err := cacheGetUserBase(user.Id)
 				require.NoError(t, err)
-				assert.Equal(t, user.Quota, cachedUser.Quota)
+				assert.True(t, user.Quota.Equal(cachedUser.Quota), "quota %s vs %s", user.Quota, cachedUser.Quota)
 				cachedToken, err := cacheGetTokenByKey(token.Key)
 				require.NoError(t, err)
-				assert.Equal(t, token.RemainQuota, cachedToken.RemainQuota)
-				assert.Equal(t, 80, cachedToken.UsedQuota)
+				assert.True(t, token.RemainQuota.Equal(cachedToken.RemainQuota), "remain %s vs %s", token.RemainQuota, cachedToken.RemainQuota)
+				assert.True(t, decimal.NewFromInt(80).Equal(cachedToken.UsedQuota), "used = %s", cachedToken.UsedQuota)
 			})
 		})
 	}

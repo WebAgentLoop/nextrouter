@@ -7,9 +7,11 @@ import (
 	"os"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-redis/redis/v8"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -203,6 +205,35 @@ func RedisHGetObj(key string, obj any) error {
 			}
 
 			// Enhanced type handling for Token struct
+			// Decimal ledger fields (Quota, RemainQuota, UsedQuota, AffQuota,
+			// etc.) are stored in Redis hashes as int64 minor units (money*1e8)
+			// to keep HINCRBY atomic and exact. Decode them back to money here;
+			// values containing '.' are legacy decimal strings and parse directly.
+			if fieldValue.Type().String() == "decimal.Decimal" {
+				var dec decimal.Decimal
+				var err error
+				if strings.Contains(value, ".") {
+					dec, err = decimal.NewFromString(strings.TrimSpace(value))
+					if err != nil {
+						return fmt.Errorf("failed to parse decimal field %s: %w", fieldName, err)
+					}
+				} else if strings.TrimSpace(value) == "" {
+					dec = decimal.Zero
+				} else {
+					minor, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+					if err != nil {
+						// Fall back to decimal parse for forward compatibility.
+						dec, err = decimal.NewFromString(strings.TrimSpace(value))
+						if err != nil {
+							return fmt.Errorf("failed to parse decimal field %s: %w", fieldName, err)
+						}
+					} else {
+						dec = MinorToMoney(minor)
+					}
+				}
+				fieldValue.Set(reflect.ValueOf(dec))
+				continue
+			}
 			switch fieldValue.Kind() {
 			case reflect.String:
 				fieldValue.SetString(value)

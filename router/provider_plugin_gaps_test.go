@@ -114,8 +114,8 @@ func TestGapsChainedRequests(t *testing.T) {
 		}
 		assert.EqualValues(t, 1000, outcome.log.PromptTokens)
 		assert.EqualValues(t, 2000, outcome.log.CompletionTokens)
-		assert.Positive(t, outcome.quota)
-		assert.Equal(t, outcome.log.Quota, outcome.quota)
+		assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
+		assert.True(t, outcome.log.Quota.Equal(outcome.quota), "log %s quota %s", outcome.log.Quota, outcome.quota)
 		assert.EqualValues(t, 1, consumeLogCount(t), "the chain is one billed call")
 	})
 
@@ -130,7 +130,7 @@ func TestGapsChainedRequests(t *testing.T) {
 		assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 		assert.Contains(t, outcome.body, fmt.Sprintf("chained more than %d requests", providerplugin.MaxFollowUps))
 		assert.Len(t, harness.upstream.captured(), 1+providerplugin.MaxFollowUps)
-		assert.Zero(t, outcome.quota)
+		assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 		assert.Zero(t, consumeLogCount(t))
 	})
 }
@@ -182,8 +182,8 @@ export function convertStreamEvent() { return {}; }
 	}
 	assert.EqualValues(t, 1000, outcome.log.PromptTokens)
 	assert.EqualValues(t, 2000, outcome.log.CompletionTokens)
-	assert.Positive(t, outcome.quota)
-	assert.Equal(t, outcome.log.Quota, outcome.quota)
+	assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
+	assert.True(t, outcome.log.Quota.Equal(outcome.quota), "log %s quota %s", outcome.log.Quota, outcome.quota)
 }
 
 // webSocketVendor is an upstream WebSocket session: it reads the two opening
@@ -311,8 +311,8 @@ export function convertStreamEvent(ctx, input) {
 			assert.Equal(t, websocket.CloseNormalClosure, vendor.closeCode, "close: true or a body ends the session with a normal close")
 			assert.EqualValues(t, 1000, outcome.log.PromptTokens)
 			assert.EqualValues(t, 2000, outcome.log.CompletionTokens)
-			assert.Positive(t, outcome.quota)
-			assert.Equal(t, outcome.log.Quota, outcome.quota)
+			assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
+			assert.True(t, outcome.log.Quota.Equal(outcome.quota), "log %s quota %s", outcome.log.Quota, outcome.quota)
 		})
 	}
 }
@@ -350,7 +350,7 @@ export const meta = {apiVersion: 1, key: "gaps-config", name: "Config", version:
 			assert.Equal(t, wantURL, requests[0].URL)
 			assert.Equal(t, "Bearer sk-static", requests[0].Header.Get("Authorization"))
 			assert.Empty(t, missed.captured())
-			assert.Positive(t, outcome.quota)
+			assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 		})
 	}
 
@@ -375,7 +375,7 @@ export function signRequest(ctx, req) { return {headers: {"X-Signed-Url": req.ur
 		assert.Equal(t, "/v9/generate?region=eu", requests[0].URL)
 		assert.Equal(t, "key sk-static", requests[0].Header.Get("X-Vendor-Key"))
 		assert.Equal(t, other.URL+"/v9/generate?region=eu", requests[0].Header.Get("X-Signed-Url"))
-		assert.Positive(t, outcome.quota)
+		assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 	})
 
 	t.Run("a prepareRequest url on a native route", func(t *testing.T) {
@@ -397,7 +397,7 @@ export function prepareRequest(ctx, req) { return {url: "%OTHER%/native/" + req.
 		require.Len(t, requests, 1)
 		assert.Equal(t, "/native/"+relayTestModel+"/chat?key=sk-static", requests[0].URL)
 		assert.Contains(t, outcome.body, `"content":"hi"`)
-		assert.Positive(t, outcome.quota)
+		assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 	})
 }
 
@@ -489,9 +489,9 @@ func TestGapsKeyExchange(t *testing.T) {
 			}
 			assert.NotContains(t, outcome.body, "exchange failed with", "a thrown message stays in the gateway")
 			if tc.status == http.StatusOK {
-				assert.Positive(t, outcome.quota)
+				assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 			} else {
-				assert.Zero(t, outcome.quota)
+				assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 			}
 			stored, err := model.GetChannelById(channel.Id, true)
 			require.NoError(t, err)
@@ -544,8 +544,8 @@ export function convertStreamEvent(ctx, input) {
 		assert.JSONEq(t, wantSurcharges, gjson.Get(searched.log.Other, "tool_surcharges").Raw)
 		assert.Equal(t, plain.log.PromptTokens, searched.log.PromptTokens)
 		assert.Equal(t, plain.log.CompletionTokens, searched.log.CompletionTokens)
-		assert.InDelta(t, 2*price/1000*common.QuotaPerUnit, float64(searched.quota-plain.quota), 1, "two calls at the tool price")
-		assert.Equal(t, searched.log.Quota, searched.quota)
+		assert.InDelta(t, 2*price/1000, searched.quota.Sub(plain.quota).InexactFloat64(), 0.00000001, "two calls at the tool price")
+		assert.True(t, searched.log.Quota.Equal(searched.quota), "log %s quota %s", searched.log.Quota, searched.quota)
 	})
 
 	t.Run("stream", func(t *testing.T) {
@@ -555,8 +555,8 @@ export function convertStreamEvent(ctx, input) {
 
 		require.Equal(t, http.StatusOK, outcome.status, outcome.body)
 		assert.JSONEq(t, wantSurcharges, gjson.Get(outcome.log.Other, "tool_surcharges").Raw, "the counts of the events add up")
-		assert.Positive(t, outcome.quota)
-		assert.Equal(t, outcome.log.Quota, outcome.quota)
+		assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
+		assert.True(t, outcome.log.Quota.Equal(outcome.quota), "log %s quota %s", outcome.log.Quota, outcome.quota)
 	})
 }
 
@@ -623,8 +623,8 @@ export function convertStreamEvent(ctx, input) {
 		assert.Contains(t, outcome.body, "data: [DONE]")
 		assert.EqualValues(t, 1000, outcome.log.PromptTokens)
 		assert.EqualValues(t, 2000, outcome.log.CompletionTokens)
-		assert.Positive(t, outcome.quota)
-		assert.Equal(t, outcome.log.Quota, outcome.quota)
+		assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
+		assert.True(t, outcome.log.Quota.Equal(outcome.quota), "log %s quota %s", outcome.log.Quota, outcome.quota)
 	})
 
 	t.Run("an exception is a plugin error", func(t *testing.T) {
@@ -632,7 +632,7 @@ export function convertStreamEvent(ctx, input) {
 
 		assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
 		assert.Contains(t, outcome.body, "slow down")
-		assert.Zero(t, outcome.quota)
+		assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 	})
 
 	t.Run("a bad message CRC before any output fails the call", func(t *testing.T) {
@@ -641,7 +641,7 @@ export function convertStreamEvent(ctx, input) {
 		assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 		assert.False(t, strings.HasPrefix(outcome.header.Get("Content-Type"), "text/event-stream"))
 		assert.NotContains(t, outcome.body, "contentBlockDelta")
-		assert.Zero(t, outcome.quota)
+		assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 	})
 
 	t.Run("a bad message CRC after output ends the stream", func(t *testing.T) {

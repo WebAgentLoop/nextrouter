@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -354,7 +355,7 @@ func TestUpdateWithStatus_ConcurrentWinner(t *testing.T) {
 	task := &Task{
 		TaskID: "task_cas_race",
 		Status: TaskStatusInProgress,
-		Quota:  1000,
+		Quota:  decimal.NewFromInt(1000),
 		Data:   json.RawMessage(`{}`),
 	}
 	insertTask(t, task)

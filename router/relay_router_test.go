@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +26,7 @@ func TestListModelsSupportsOpenAIAndGeminiAuthentication(t *testing.T) {
 		Username: "models-user",
 		Status:   common.UserStatusEnabled,
 		Group:    "default",
-		Quota:    100,
+		Quota:    decimal.NewFromInt(100),
 	}
 	require.NoError(t, model.DB.Create(&user).Error)
 	require.NoError(t, model.DB.Create(&model.Token{
@@ -95,7 +96,7 @@ func TestListModelsSupportsOpenAIAndGeminiAuthentication(t *testing.T) {
 func TestGeminiRelayHandsLongRunningPredictionToPluginRoute(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, i18n.Init())
-	user := model.User{Username: "veo-user", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
+	user := model.User{Username: "veo-user", Status: common.UserStatusEnabled, Group: "default", Quota: decimal.NewFromInt(100)}
 	require.NoError(t, model.DB.Create(&user).Error)
 	require.NoError(t, model.DB.Create(&model.Token{UserId: user.Id, Key: "veotestkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}).Error)
 

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
+	"github.com/shopspring/decimal"
 )
 
 // ---------------------------------------------------------------------------
@@ -15,10 +16,10 @@ import (
 type FundingSource interface {
 	// Source 返回资金来源标识："wallet" 或 "subscription"
 	Source() string
-	// PreConsume 从该资金来源预扣 amount 额度
-	PreConsume(amount int) error
+	// PreConsume 从该资金来源预扣 amount 额度（本位币）
+	PreConsume(amount decimal.Decimal) error
 	// Settle 根据差额调整资金来源（正数补扣，负数退还）
-	Settle(delta int) error
+	Settle(delta decimal.Decimal) error
 	// Refund 退还所有预扣费
 	Refund() error
 }
@@ -34,13 +35,13 @@ var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
 
 type WalletFunding struct {
 	userId   int
-	consumed int // 实际预扣的用户额度
+	consumed decimal.Decimal // 实际预扣的用户额度（本位币）
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
 
-func (w *WalletFunding) PreConsume(amount int) error {
-	if amount <= 0 {
+func (w *WalletFunding) PreConsume(amount decimal.Decimal) error {
+	if amount.LessThanOrEqual(decimal.Zero) {
 		return nil
 	}
 	reserved, err := model.TryReserveUserQuota(w.userId, amount)
@@ -51,22 +52,22 @@ func (w *WalletFunding) PreConsume(amount int) error {
 		return ErrInsufficientWalletQuota
 	}
 	// 发送前补扣会再次预扣，累加后退款才能退回全部预扣。
-	w.consumed += amount
+	w.consumed = w.consumed.Add(amount)
 	return nil
 }
 
-func (w *WalletFunding) Settle(delta int) error {
-	if delta == 0 {
+func (w *WalletFunding) Settle(delta decimal.Decimal) error {
+	if delta.IsZero() {
 		return nil
 	}
-	if delta > 0 {
+	if delta.GreaterThan(decimal.Zero) {
 		return model.DecreaseUserQuota(w.userId, delta, false)
 	}
-	return model.IncreaseUserQuota(w.userId, -delta, false)
+	return model.IncreaseUserQuota(w.userId, delta.Neg(), false)
 }
 
 func (w *WalletFunding) Refund() error {
-	if w.consumed <= 0 {
+	if w.consumed.LessThanOrEqual(decimal.Zero) {
 		return nil
 	}
 	// IncreaseUserQuota 是 quota += N 的非幂等操作，不能重试，否则会多退额度。
@@ -82,20 +83,20 @@ type SubscriptionFunding struct {
 	requestId      string
 	userId         int
 	modelName      string
-	amount         int64 // 预扣的订阅额度（subConsume）
+	amount         decimal.Decimal // 预扣的订阅额度（subConsume，本位币）
 	subscriptionId int
-	preConsumed    int64
-	settledDelta   int64
+	preConsumed    decimal.Decimal
+	settledDelta   decimal.Decimal
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
-	AmountTotal     int64
-	AmountUsedAfter int64
+	AmountTotal     decimal.Decimal
+	AmountUsedAfter decimal.Decimal
 	PlanId          int
 	PlanTitle       string
 }
 
 func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription }
 
-func (s *SubscriptionFunding) PreConsume(_ int) error {
+func (s *SubscriptionFunding) PreConsume(_ decimal.Decimal) error {
 	// amount 参数被忽略，使用内部 s.amount（已在构造时根据 preConsumedQuota 计算）
 	res, err := model.PreConsumeUserSubscription(s.requestId, s.userId, s.modelName, 0, s.amount)
 	if err != nil {
@@ -113,12 +114,12 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 	return nil
 }
 
-func (s *SubscriptionFunding) Settle(delta int) error {
-	if delta == 0 {
-		s.settledDelta = 0
+func (s *SubscriptionFunding) Settle(delta decimal.Decimal) error {
+	if delta.IsZero() {
+		s.settledDelta = decimal.Zero
 		return nil
 	}
-	applied, err := model.SettleUserSubscriptionDelta(s.subscriptionId, int64(delta))
+	applied, err := model.SettleUserSubscriptionDelta(s.subscriptionId, delta)
 	if err != nil {
 		return err
 	}
@@ -127,7 +128,7 @@ func (s *SubscriptionFunding) Settle(delta int) error {
 }
 
 func (s *SubscriptionFunding) Refund() error {
-	if s.preConsumed <= 0 {
+	if s.preConsumed.LessThanOrEqual(decimal.Zero) {
 		return nil
 	}
 	return refundWithRetry(func() error {

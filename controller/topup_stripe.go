@@ -100,9 +100,12 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		return
 	}
 	chargedMoney := GetChargedAmount(float64(req.Amount), *user)
-	if rejectInvalidCreditedQuota(c, id,
-		decimal.NewFromFloat(chargedMoney).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
-	) {
+	// Single-track: chargedMoney is already base money.
+	chargedRatio := common.GetTopupGroupRatio(user.Group)
+	if chargedRatio == 0 {
+		chargedRatio = 1
+	}
+	if rejectInvalidCreditedQuota(c, id, model.TopUpMoneyFromDisplayRatio(decimal.NewFromInt(req.Amount), chargedRatio)) {
 		return
 	}
 
@@ -118,8 +121,8 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 
 	topUp := &model.TopUp{
 		UserId:          id,
-		Amount:          req.Amount,
-		Money:           chargedMoney,
+		Amount:          decimal.NewFromInt(req.Amount),
+		Money:           decimal.NewFromFloat(chargedMoney),
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodStripe,
 		PaymentProvider: model.PaymentProviderStripe,
@@ -403,29 +406,37 @@ func genStripeLink(referenceId string, customerId string, email string, amount i
 }
 
 func GetChargedAmount(count float64, user model.User) float64 {
+	// Single-track: credited base money = count * top-up ratio * BillingRate.
 	topUpGroupRatio := common.GetTopupGroupRatio(user.Group)
 	if topUpGroupRatio == 0 {
 		topUpGroupRatio = 1
 	}
+	money, moneyClamp := common.MoneyFromDecimalChecked(
+		decimal.NewFromFloat(count).
+			Mul(decimal.NewFromFloat(topUpGroupRatio)).
+			Mul(decimal.NewFromFloat(operation_setting.GetBillingRate())),
+	)
+	if moneyClamp != nil {
+		common.SysError(moneyClamp.Error())
+	}
 
-	return count * topUpGroupRatio
+	return money.InexactFloat64()
 }
 
 func getStripeCreditedQuota(amount int64, group string) decimal.Decimal {
+	// Single-track: credited money = amount * top-up ratio * BillingRate (8dp).
 	topUpGroupRatio := common.GetTopupGroupRatio(group)
 	if topUpGroupRatio == 0 {
 		topUpGroupRatio = 1
 	}
-	return decimal.NewFromInt(amount).
-		Mul(decimal.NewFromFloat(topUpGroupRatio)).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	return model.TopUpMoneyFromDisplayRatio(decimal.NewFromInt(amount), topUpGroupRatio)
 }
 
 func getStripePayMoney(amount float64, group string) float64 {
+	// Base-currency direct pricing: pay = display * StripeUnitPrice *
+	// topupGroupRatio * discount, normalized to 8dp ledger precision.
+	// Single-track: display is USD, no quota-unit bridge.
 	originalAmount := amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		amount = amount / common.QuotaPerUnit
-	}
 	// Using float64 for monetary calculations is acceptable here due to the small amounts involved
 	topupGroupRatio := common.GetTopupGroupRatio(group)
 	if topupGroupRatio == 0 {
@@ -438,14 +449,18 @@ func getStripePayMoney(amount float64, group string) float64 {
 			discount = ds
 		}
 	}
-	payMoney := amount * setting.StripeUnitPrice * topupGroupRatio * discount
-	return payMoney
+	payMoney, moneyClamp := common.MoneyFromDecimalChecked(
+		decimal.NewFromFloat(amount).
+			Mul(decimal.NewFromFloat(setting.StripeUnitPrice)).
+			Mul(decimal.NewFromFloat(topupGroupRatio)).
+			Mul(decimal.NewFromFloat(discount)),
+	)
+	if moneyClamp != nil {
+		common.SysError(moneyClamp.Error())
+	}
+	return payMoney.InexactFloat64()
 }
 
 func getStripeMinTopup() int64 {
-	minTopup := setting.StripeMinTopUp
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		minTopup = minTopup * int(common.QuotaPerUnit)
-	}
-	return int64(minTopup)
+	return int64(setting.StripeMinTopUp)
 }

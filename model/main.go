@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"gorm.io/driver/clickhouse"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
@@ -83,7 +84,7 @@ func createRootAccountIfNeed() error {
 			Status:      common.UserStatusEnabled,
 			DisplayName: "Root User",
 			AccessToken: nil,
-			Quota:       100000000,
+			Quota:       decimal.NewFromInt(100000000),
 		}
 		DB.Create(&rootUser)
 	}
@@ -326,6 +327,9 @@ func migrateDB() error {
 	if err := migrateTokenKeyUniqueness(DB); err != nil {
 		return err
 	}
+	// Single-track money ledger: ensure all ledger columns are decimal(24,8).
+	// Idempotent: checks current type first, safe to run twice on fresh and old DBs.
+	migrateMoneyLedgerDecimal()
 	if err := migratePrefillGroupUniqueness(DB); err != nil {
 		return err
 	}
@@ -459,7 +463,7 @@ CREATE TABLE IF NOT EXISTS logs (
 	username String DEFAULT '',
 	token_name String DEFAULT '',
 	model_name String DEFAULT '',
-	quota Int32 DEFAULT 0,
+	quota Decimal(24,8) DEFAULT 0,
 	prompt_tokens Int32 DEFAULT 0,
 	completion_tokens Int32 DEFAULT 0,
 	use_time Int32 DEFAULT 0,
@@ -700,6 +704,131 @@ func migrateSubscriptionPlanPriceAmount() {
 		} else {
 			common.SysLog(common.LogText("Successfully migrated %s.%s to decimal(10,6)", tableName, columnName))
 		}
+	}
+}
+
+// moneyLedgerDecimalColumns lists every single-track ledger column that must
+// be decimal(24,8). Fresh DBs get it via AutoMigrate; old DBs upgrading from
+// int/float get it here. Idempotent: each column is inspected first.
+var moneyLedgerDecimalColumns = []struct {
+	Table  string
+	Column string
+}{
+	{"users", "quota"},
+	{"users", "used_quota"},
+	{"users", "aff_quota"},
+	{"users", "aff_history"},
+	{"tokens", "remain_quota"},
+	{"tokens", "used_quota"},
+	{"logs", "quota"},
+	{"quota_datas", "quota"},
+	{"redemptions", "quota"},
+	{"channels", "used_quota"},
+	{"top_ups", "amount"},
+	{"top_ups", "money"},
+	{"tasks", "quota"},
+	{"midjourneies", "quota"},
+	{"checkins", "quota_awarded"},
+	{"subscription_plans", "price_amount"},
+	{"subscription_plans", "total_amount"},
+	{"subscription_orders", "money"},
+	{"user_subscriptions", "amount_total"},
+	{"user_subscriptions", "amount_used"},
+	{"subscription_pre_consume_records", "pre_consumed"},
+}
+
+// migrateMoneyLedgerDecimal ensures ledger columns are decimal(24,8) on
+// MySQL/PostgreSQL, no-ops on SQLite (dynamic typing + AutoMigrate covers it),
+// and alters ClickHouse logs.quota separately. Safe to run twice.
+func migrateMoneyLedgerDecimal() {
+	for _, c := range moneyLedgerDecimalColumns {
+		// Skip log table here when log DB is ClickHouse (handled below).
+		if c.Table == "logs" && common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+			continue
+		}
+		migrateMoneyColumnToDecimal(c.Table, c.Column)
+	}
+	// ClickHouse log DB: logs.quota Int32 -> Decimal(24,8).
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		migrateClickHouseMoneyColumn()
+	}
+}
+
+func migrateMoneyColumnToDecimal(tableName, columnName string) {
+	db := DB
+	// Log table may live in LOG_DB when separate.
+	if tableName == "logs" && LOG_DB != nil && LOG_DB != DB {
+		db = LOG_DB
+	}
+	if db == nil || !db.Migrator().HasTable(tableName) {
+		return
+	}
+	if !db.Migrator().HasColumn(tableName, columnName) {
+		return
+	}
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) && tableName != "logs" {
+		// SQLite dynamic typing stores decimals in INT columns without loss;
+		// AutoMigrate creates correct type for fresh DBs. Old DBs keep working.
+		return
+	}
+	if tableName == "logs" && common.UsingLogDatabase(common.DatabaseTypeSQLite) {
+		return
+	}
+	var alterSQL string
+	if (tableName == "logs" && common.UsingLogDatabase(common.DatabaseTypePostgreSQL)) ||
+		(tableName != "logs" && common.UsingMainDatabase(common.DatabaseTypePostgreSQL)) {
+		var dataType string
+		var precision, scale *int
+		if err := db.Raw(`SELECT data_type, numeric_precision, numeric_scale FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
+			tableName, columnName).Row().Scan(&dataType, &precision, &scale); err != nil {
+			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
+		} else if dataType == "numeric" && precision != nil && scale != nil && *precision == 24 && *scale == 8 {
+			return
+		}
+		alterSQL = fmt.Sprintf(`ALTER TABLE "%s" ALTER COLUMN "%s" TYPE decimal(24,8) USING "%s"::decimal(24,8)`,
+			tableName, columnName, columnName)
+	} else if (tableName == "logs" && common.UsingLogDatabase(common.DatabaseTypeMySQL)) ||
+		(tableName != "logs" && common.UsingMainDatabase(common.DatabaseTypeMySQL)) {
+		var columnType string
+		if err := db.Raw(`SELECT COLUMN_TYPE FROM information_schema.columns
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+			tableName, columnName).Scan(&columnType).Error; err != nil {
+			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
+		} else if strings.EqualFold(strings.ReplaceAll(columnType, " ", ""), "decimal(24,8)") {
+			return
+		}
+		alterSQL = fmt.Sprintf("ALTER TABLE `%s` MODIFY COLUMN `%s` decimal(24,8) NOT NULL DEFAULT 0",
+			tableName, columnName)
+	} else {
+		return
+	}
+	if alterSQL != "" {
+		if err := db.Exec(alterSQL).Error; err != nil {
+			common.SysLog(common.LogText("Warning: failed to migrate %s.%s to decimal(24,8): %v", tableName, columnName, err))
+		} else {
+			common.SysLog(common.LogText("Successfully migrated %s.%s to decimal(24,8)", tableName, columnName))
+		}
+	}
+}
+
+func migrateClickHouseMoneyColumn() {
+	if LOG_DB == nil {
+		return
+	}
+	var colType string
+	if err := LOG_DB.Raw(`SELECT type FROM system.columns WHERE table = 'logs' AND name = 'quota'`).Scan(&colType).Error; err != nil {
+		common.SysLog(common.LogText("Warning: failed to query ClickHouse logs.quota type: %v", err))
+		return
+	}
+	normalized := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(colType)), " ", "")
+	if normalized == "decimal(24,8)" {
+		return
+	}
+	if err := LOG_DB.Exec(`ALTER TABLE logs MODIFY COLUMN quota Decimal(24,8) DEFAULT 0`).Error; err != nil {
+		common.SysLog(common.LogText("Warning: failed to migrate ClickHouse logs.quota to Decimal(24,8): %v", err))
+	} else {
+		common.SysLog(common.LogText("Successfully migrated ClickHouse logs.quota to Decimal(24,8)"))
 	}
 }
 

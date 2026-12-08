@@ -303,16 +303,15 @@ export function DynamicPricingBreakdown({
   const currency = useSystemConfigStore((s) => s.config.currency)
 
   const { symbol, rate } = useMemo(() => {
-    if (currency.quotaDisplayType === 'CNY') {
-      return { symbol: '¥', rate: currency.usdExchangeRate || 7 }
-    }
-    if (currency.quotaDisplayType === 'CUSTOM') {
-      return {
-        symbol: currency.customCurrencySymbol || '¤',
-        rate: currency.customCurrencyExchangeRate || 1,
-      }
-    }
-    return { symbol: '$', rate: 1 }
+    const baseSymbol = currency.baseCurrencySymbol?.trim() || '$'
+    const billingRate =
+      typeof currency.billingRate === 'number' &&
+      Number.isFinite(currency.billingRate) &&
+      currency.billingRate > 0
+        ? currency.billingRate
+        : 1
+    // Phase 4b: ledger base money only.
+    return { symbol: baseSymbol, rate: billingRate }
   }, [currency])
 
   const { tiers, ruleGroups } = useMemo(() => {

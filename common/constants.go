@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 var StartTime = time.Now().Unix() // unit: second
@@ -19,7 +20,14 @@ var TopUpLink = ""
 
 // var ChatLink = ""
 // var ChatLink2 = ""
-var QuotaPerUnit = 500 * 1000.0 // $0.002 / 1K tokens
+// Ledger precision for the base-currency single-track ledger: money values
+// are shopspring/decimal with 8 fractional digits, shown with a symbol.
+const (
+	MaxMoneyDecimals = 8
+	// DefaultBaseCurrencySymbol is the fallback ledger display symbol.
+	DefaultBaseCurrencySymbol = "$"
+)
+
 // 保留旧变量以兼容历史逻辑，实际展示由 general_setting.quota_display_type 控制
 var DisplayInCurrencyEnabled = true
 var DisplayTokenStatEnabled = true
@@ -127,18 +135,15 @@ var TurnstileSecretKey = ""
 var TelegramBotToken = ""
 var TelegramBotName = ""
 
-var QuotaForNewUser = 0
-var QuotaForInviter = 0
-var QuotaForInvitee = 0
+var QuotaForNewUser = decimal.Zero
+var QuotaForInviter = decimal.Zero
+var QuotaForInvitee = decimal.Zero
+
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false
 var QuotaRemindEnabled = true
-var QuotaRemindThreshold = 1000
-
-// PreConsumedQuota is retained for old option clients; token reservations now
-// use quota_setting.pre_consume_multiplier and the estimated input cost.
-var PreConsumedQuota = 500
+var QuotaRemindThreshold = decimal.NewFromInt(1000)
 
 var RetryTimes = 0
 

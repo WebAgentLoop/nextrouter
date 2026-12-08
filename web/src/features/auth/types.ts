@@ -119,13 +119,13 @@ export interface SystemStatus {
     turnstile_site_key?: string
     email_verification?: boolean
     self_use_mode_enabled?: boolean
-    display_in_currency?: boolean
     display_token_stat_enabled?: boolean
-    quota_per_unit?: number
-    quota_display_type?: string
-    usd_exchange_rate?: number
-    custom_currency_symbol?: string
-    custom_currency_exchange_rate?: number
+    // Phase 4b: base money only. Legacy quota-display keys
+    // (`display_in_currency`, `quota_per_unit`, `quota_display_type`,
+    // `usd_exchange_rate`, `custom_currency_*`) are ignored when present.
+    base_currency_symbol?: string
+    billing_rate?: number
+    money?: number
     demo_site_enabled?: boolean
     user_agreement_enabled?: boolean
     privacy_policy_enabled?: boolean
@@ -167,13 +167,11 @@ export interface SystemStatus {
   turnstile_site_key?: string
   email_verification?: boolean
   self_use_mode_enabled?: boolean
-  display_in_currency?: boolean
   display_token_stat_enabled?: boolean
-  quota_per_unit?: number
-  quota_display_type?: string
-  usd_exchange_rate?: number
-  custom_currency_symbol?: string
-  custom_currency_exchange_rate?: number
+  // Phase 4b: base money only; legacy quota-display keys ignored.
+  base_currency_symbol?: string
+  billing_rate?: number
+  money?: number
   demo_site_enabled?: boolean
   user_agreement_enabled?: boolean
   privacy_policy_enabled?: boolean
@@ -187,7 +185,7 @@ export interface SystemStatus {
   log_export_enabled?: boolean
   log_max_range_days?: number
   quota_remind_enabled?: boolean
-  /** Site default low balance reminder threshold, in quota units */
+  /** Site default low balance reminder threshold, in base money */
   quota_remind_threshold?: number
   [key: string]: unknown
 }

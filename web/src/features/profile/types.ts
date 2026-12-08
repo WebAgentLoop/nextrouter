@@ -49,10 +49,14 @@ export interface UserProfile {
   email?: string
   /** User group */
   group: string
-  /** Current quota balance */
+  /** Current quota balance (legacy units) */
   quota: number
-  /** Total used quota */
+  /** Total used quota (legacy units) */
   used_quota: number
+  /** Current balance in base currency (new ledger) */
+  money?: number | null
+  /** Total consumed in base currency (new ledger) */
+  used_money?: number | null
   /** Total request count */
   request_count: number
   /** Account status (1=启用, 2=禁用, 3=待审核, 4=已删除) */

@@ -241,6 +241,7 @@ func TestCacheGetRandomSatisfiedChannelAutoFallsThroughRateLimitedGroup(t *testi
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
 
 	// Drain the vip channel's single token so the whole first group is throttled.
 	limited, err := model.CacheGetChannel(4201)

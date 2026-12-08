@@ -34,18 +34,17 @@ export const USD_PRICING_CURRENCY: PricingCurrency = {
 export function getSitePricingCurrency(
   config: CurrencyConfig
 ): PricingCurrency | null {
-  if (config.quotaDisplayType === 'CNY') {
-    return { label: 'CNY', symbol: '¥', exchangeRate: config.usdExchangeRate }
-  }
-  if (config.quotaDisplayType === 'CUSTOM') {
-    const symbol = config.customCurrencySymbol?.trim() || '¤'
-    return {
-      label: symbol,
-      symbol,
-      exchangeRate: config.customCurrencyExchangeRate,
-    }
-  }
-  return null
+  const baseSymbol = config.baseCurrencySymbol?.trim() || '$'
+  const billingRate =
+    typeof config.billingRate === 'number' &&
+    Number.isFinite(config.billingRate)
+      ? config.billingRate
+      : 1
+  // Phase 4b: ledger base money only; no CNY/CUSTOM/TOKENS branches.
+  // Invalid rates (<=0) are returned as-is so `isValidPricingCurrency`
+  // rejects them and callers block conversion.
+  if (baseSymbol === '$' && billingRate === 1) return null
+  return { label: baseSymbol, symbol: baseSymbol, exchangeRate: billingRate }
 }
 
 export function isValidPricingCurrency(

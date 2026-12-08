@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -110,7 +111,7 @@ func setupRedeemFixture(t *testing.T, quota int) (userId int, key string) {
 		DB.Exec("DELETE FROM logs")
 	})
 
-	user := &User{Username: "redeem-user", Password: "password", Status: common.UserStatusEnabled, Quota: 0}
+	user := &User{Username: "redeem-user", Password: "password", Status: common.UserStatusEnabled, Quota: decimal.Zero}
 	require.NoError(t, DB.Create(user).Error)
 
 	key = "10000000000000000000000000000001"
@@ -118,7 +119,7 @@ func setupRedeemFixture(t *testing.T, quota int) (userId int, key string) {
 		Name:        "redeem-test",
 		Key:         key,
 		Status:      common.RedemptionCodeStatusEnabled,
-		Quota:       quota,
+		Quota:       decimal.NewFromInt(int64(quota)),
 		CreatedTime: common.GetTimestamp(),
 	}
 	require.NoError(t, DB.Create(redemption).Error)
@@ -130,11 +131,11 @@ func TestRedeemCreditsQuotaExactlyOnce(t *testing.T) {
 
 	quota, err := Redeem(key, userId)
 	require.NoError(t, err)
-	assert.Equal(t, 500, quota)
+	assert.True(t, decimal.NewFromInt(500).Equal(quota), "quota = %s", quota)
 
 	var user User
 	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
-	assert.Equal(t, 500, user.Quota)
+	assert.True(t, decimal.NewFromInt(500).Equal(user.Quota), "quota = %s", user.Quota)
 
 	var redemption Redemption
 	require.NoError(t, DB.First(&redemption, "name = ?", "redeem-test").Error)
@@ -145,19 +146,21 @@ func TestRedeemCreditsQuotaExactlyOnce(t *testing.T) {
 	_, err = Redeem(key, userId)
 	require.Error(t, err)
 	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
-	assert.Equal(t, 500, user.Quota)
+	assert.True(t, decimal.NewFromInt(500).Equal(user.Quota), "quota = %s", user.Quota)
 }
 
 func TestRedeemRejectsWalletOverflow(t *testing.T) {
 	userId, key := setupRedeemFixture(t, 11)
-	require.NoError(t, DB.Model(&User{}).Where("id = ?", userId).Update("quota", common.MaxWalletQuota-10).Error)
+	overflowBase := common.MaxMoney.Sub(decimal.NewFromInt(10))
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", userId).Update("quota", overflowBase.String()).Error)
 
 	_, err := Redeem(key, userId)
 	require.ErrorIs(t, err, ErrRedeemFailed)
 
 	var user User
 	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
-	assert.Equal(t, common.MaxWalletQuota-10, user.Quota)
+	// SQLite float tolerance for MaxMoney-near values (money-only, 8dp).
+	assert.True(t, overflowBase.Sub(user.Quota).Abs().LessThan(decimal.NewFromFloat(0.000001)), "quota = %s want %s", user.Quota, overflowBase)
 
 	var redemption Redemption
 	require.NoError(t, DB.First(&redemption, "key = ?", key).Error)
@@ -171,7 +174,7 @@ func TestRedemptionQuotaRejectsWalletOverflow(t *testing.T) {
 		Name:        "overflow-redemption",
 		Key:         "10000000000000000000000000000002",
 		Status:      common.RedemptionCodeStatusEnabled,
-		Quota:       common.MaxWalletQuota + 1,
+		Quota:       common.MaxMoney.Add(decimal.NewFromInt(1)),
 		CreatedTime: common.GetTimestamp(),
 	}
 	require.Error(t, redemption.Insert())
@@ -206,5 +209,5 @@ func TestRedeemConcurrentSingleSuccess(t *testing.T) {
 
 	var user User
 	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
-	assert.Equal(t, 300, user.Quota, "quota must be credited exactly once")
+	assert.True(t, decimal.NewFromInt(300).Equal(user.Quota), "quota must be credited exactly once, got %s", user.Quota)
 }

@@ -23,6 +23,7 @@ import (
 	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 func modelPriceNotConfiguredError(c *gin.Context, modelName string, userId int) error {
@@ -62,6 +63,18 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 	return groupRatioInfo
 }
 
+// noteMoneyClamp records the first money saturation event onto relayInfo so it
+// can later be attached to the consume log's admin_info for auditing. First
+// non-nil wins.
+func noteMoneyClamp(info *relaycommon.RelayInfo, clamp *common.MoneyClamp) {
+	if clamp == nil || info == nil {
+		return
+	}
+	if info.MoneyClamp == nil {
+		info.MoneyClamp = clamp
+	}
+}
+
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, error) {
 	if info != nil {
 		if matched := resolveBillingModelName(info.GetOriginModelName()); matched != "" && matched != info.OriginModelName {
@@ -73,12 +86,16 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 
 	groupRatioInfo := HandleGroupRatio(c, info)
 
+	// Single-track: BillingRate converts the USD base price to the base
+	// currency; group ratios stay pure discount coefficients. Money only.
+	rate := operation_setting.GetBillingRate()
+	var moneyToPreConsume decimal.Decimal
+
 	// Check if this model uses tiered_expr billing
 	if billing_setting.GetBillingMode(billingModelName) == billing_setting.BillingModeTieredExpr {
 		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo)
 	}
 
-	var preConsumedQuota int
 	var modelRatio float64
 	var completionRatio float64
 	var cacheRatio float64
@@ -118,38 +135,53 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		imageRatio, _ = ratio_setting.GetImageRatio(billingModelName)
 		audioRatio = ratio_setting.GetAudioRatio(billingModelName)
 		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(billingModelName)
-		ratio := modelRatio * groupRatioInfo.GroupRatio
-		quota, err := common.QuotaFromFloatStrict(preConsumedTokens * ratio)
-		if err != nil {
-			return hosttypes.PriceData{}, err
+		// Single-track: money = weightedTokens * ratio * BillingRate * 2 / 1M (8dp).
+		moneyRaw := decimal.NewFromFloat(preConsumedTokens).Mul(decimal.NewFromFloat(modelRatio)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+		var moneyClamp *common.MoneyClamp
+		moneyToPreConsume, moneyClamp = common.MoneyFromDecimalChecked(moneyRaw)
+		noteMoneyClamp(info, moneyClamp)
+		if moneyClamp != nil {
+			return hosttypes.PriceData{}, moneyClamp
 		}
-		preConsumedQuota = quota
 		if _, image := info.Request.(*dto.ImageRequest); image {
-			info.ImageQuotaBeforeGroup = preConsumedTokens * modelRatio
+			// Frozen base-money estimate before request ratios.
+			beforeRaw := decimal.NewFromFloat(preConsumedTokens).Mul(decimal.NewFromFloat(modelRatio)).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+			beforeMoney, beforeClamp := common.MoneyFromDecimalChecked(beforeRaw)
+			noteMoneyClamp(info, beforeClamp)
+			if beforeClamp != nil {
+				return hosttypes.PriceData{}, beforeClamp
+			}
+			info.ImageMoneyBeforeGroup = beforeMoney
 		}
 	} else {
 		if meta.ImagePriceRatio != 0 {
 			modelPrice = modelPrice * meta.ImagePriceRatio
 		}
 		if _, image := info.Request.(*dto.ImageRequest); image {
-			info.ImageQuotaBeforeGroup = modelPrice * common.QuotaPerUnit
+			// Single-track: per-image money before group ratio.
+			moneyPerImage, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(rate)))
+			noteMoneyClamp(info, moneyClamp)
+			if moneyClamp != nil {
+				return hosttypes.PriceData{}, moneyClamp
+			}
+			info.ImageMoneyBeforeGroup = moneyPerImage
 		}
 	}
 
 	// check if free model pre-consume is disabled
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
-		// if model price or ratio is 0, do not pre-consume quota
+		// if model price or ratio is 0, do not pre-consume money
 		if groupRatioInfo.GroupRatio == 0 {
-			preConsumedQuota = 0
+			moneyToPreConsume = decimal.Zero
 			freeModel = true
 		} else if usePrice {
 			if modelPrice == 0 {
-				preConsumedQuota = 0
+				moneyToPreConsume = decimal.Zero
 				freeModel = true
 			}
 		} else {
 			if modelRatio == 0 {
-				preConsumedQuota = 0
+				moneyToPreConsume = decimal.Zero
 				freeModel = true
 			}
 		}
@@ -170,7 +202,8 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		CacheCreation5mRatio:  cacheCreationRatio5m,
 		CacheCreation1hRatio:  cacheCreationRatio1h,
 		CacheCreation12hRatio: cacheCreationRatio12h,
-		QuotaToPreConsume:     preConsumedQuota,
+		MoneyToPreConsume:     moneyToPreConsume,
+		BillingRate:           rate,
 	}
 	if usePrice {
 		for name, ratio := range meta.BillingRatios {
@@ -186,26 +219,41 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 			priceData.AddOtherRatio("n", float64(count))
 		}
 		if !usePrice {
-			quota, err := common.QuotaFromFloatStrict(priceData.ApplyOtherRatiosToFloat(info.ImageQuotaBeforeGroup * groupRatioInfo.GroupRatio))
-			if err != nil {
-				return hosttypes.PriceData{}, err
+			// Single-track: money before group * group ratio, then other ratios.
+			imageMoney, moneyClamp := common.MoneyFromDecimalChecked(info.ImageMoneyBeforeGroup.Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
+			noteMoneyClamp(info, moneyClamp)
+			if moneyClamp != nil {
+				return hosttypes.PriceData{}, moneyClamp
 			}
-			priceData.QuotaToPreConsume = quota
+			imageMoney = priceData.ApplyOtherRatiosToDecimal(imageMoney)
+			imageMoneyStored, moneyClamp := common.MoneyFromDecimalChecked(imageMoney)
+			noteMoneyClamp(info, moneyClamp)
+			if moneyClamp != nil {
+				return hosttypes.PriceData{}, moneyClamp
+			}
+			priceData.MoneyToPreConsume = imageMoneyStored
+			moneyToPreConsume = imageMoneyStored
 		}
 	}
 	if usePrice {
-		quotaToPreConsume := priceData.ApplyOtherRatiosToFloat(modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
-		quota, err := common.QuotaFromFloatStrict(quotaToPreConsume)
-		if err != nil {
-			return hosttypes.PriceData{}, err
+		// Single-track: money = USD * BillingRate * GroupRatio, then other ratios.
+		usdTotal := decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio))
+		moneyTotal := priceData.ApplyOtherRatiosToDecimal(usdTotal)
+		moneyStored, moneyClamp := common.MoneyFromDecimalChecked(moneyTotal)
+		noteMoneyClamp(info, moneyClamp)
+		if moneyClamp != nil {
+			return hosttypes.PriceData{}, moneyClamp
 		}
-		priceData.QuotaToPreConsume = quota
+		priceData.MoneyToPreConsume = moneyStored
+		moneyToPreConsume = moneyStored
 	}
 
 	if common.DebugEnabled {
 		logger.LogDebug(c, "model_price_helper result: %s", priceData.ToSetting())
 	}
 	info.PriceData = priceData
+	info.BillingRate = rate
+	info.MoneyPreConsume = moneyToPreConsume
 	return priceData, nil
 }
 
@@ -236,32 +284,37 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 		}
 	}
 
-	var quota int
+	var moneyAmount decimal.Decimal
 	freeModel := false
+	// Single-track: money = USD * BillingRate * GroupRatio (8dp).
+	rate := operation_setting.GetBillingRate()
 
 	if usePrice {
-		var err error
-		quota, err = common.QuotaFromFloatStrict(modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
-		if err != nil {
-			return hosttypes.PriceData{}, err
+		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
+		noteMoneyClamp(info, moneyClamp)
+		if moneyClamp != nil {
+			return hosttypes.PriceData{}, moneyClamp
 		}
+		moneyAmount = money
 		if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
 			if groupRatioInfo.GroupRatio == 0 || modelPrice == 0 {
-				quota = 0
+				moneyAmount = decimal.Zero
 				freeModel = true
 			}
 		}
 	} else {
-		// 按量计费：以模型倍率的一半作为预扣额度
-		var err error
-		quota, err = common.QuotaFromFloatStrict(modelRatio / 2 * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
-		if err != nil {
-			return hosttypes.PriceData{}, err
+		// 按量计费：以模型倍率的一半作为预扣金额（美元单价）
+		usdPerCall := decimal.NewFromFloat(modelRatio).Div(decimal.NewFromInt(2))
+		money, moneyClamp := common.MoneyFromDecimalChecked(usdPerCall.Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
+		noteMoneyClamp(info, moneyClamp)
+		if moneyClamp != nil {
+			return hosttypes.PriceData{}, moneyClamp
 		}
+		moneyAmount = money
 		modelPrice = -1
 		if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
 			if groupRatioInfo.GroupRatio == 0 || modelRatio == 0 {
-				quota = 0
+				moneyAmount = decimal.Zero
 				freeModel = true
 			}
 		}
@@ -272,9 +325,12 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 		ModelPrice:     modelPrice,
 		ModelRatio:     modelRatio,
 		UsePrice:       usePrice,
-		Quota:          quota,
+		MoneyAmount:    moneyAmount,
+		BillingRate:    rate,
 		GroupRatioInfo: groupRatioInfo,
 	}
+	info.BillingRate = rate
+	info.MoneyPreConsume = moneyAmount
 	return priceData, nil
 }
 
@@ -402,22 +458,36 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 		return hosttypes.PriceData{}, fmt.Errorf("model %s tiered expr run failed: %w", billingModelName, err)
 	}
 
-	// Expression coefficients are $/1M tokens prices; convert to quota the same way per-call billing does.
-	quotaBeforeGroup := rawCost / 1_000_000 * common.QuotaPerUnit
+	// Single-track: money = USD * BillingRate * GroupRatio (USD = rawCost
+	// per $/1M coefficients), 8dp saturation.
+	rate := operation_setting.GetBillingRate()
+	usd := rawCost / 1_000_000
+	moneyReserved, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(usd).Mul(decimal.NewFromFloat(rate)))
+	noteMoneyClamp(info, moneyClamp)
+	if moneyClamp != nil {
+		return hosttypes.PriceData{}, moneyClamp
+	}
 	// Scale the reservation, preserving the expression's context-length tier
 	// and leaving actual settlement and fixed request prices unchanged.
 	if trace.BillingUnit != billingexpr.BillingUnitRequest {
-		quotaBeforeGroup *= preConsumeMultiplier
+		moneyReserved, moneyClamp = common.MoneyFromDecimalChecked(moneyReserved.Mul(decimal.NewFromFloat(preConsumeMultiplier)))
+		noteMoneyClamp(info, moneyClamp)
+		if moneyClamp != nil {
+			return hosttypes.PriceData{}, moneyClamp
+		}
 	}
-	preConsumedQuota, err := billingexpr.QuotaRoundStrict(quotaBeforeGroup * groupRatioInfo.GroupRatio)
-	if err != nil {
-		return hosttypes.PriceData{}, err
+	moneyAfter, moneyClamp := common.MoneyFromDecimalChecked(moneyReserved.Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
+	noteMoneyClamp(info, moneyClamp)
+	if moneyClamp != nil {
+		return hosttypes.PriceData{}, moneyClamp
 	}
+	preConsumedMoney := moneyAfter
 
 	freeModel := false
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
 		if groupRatioInfo.GroupRatio == 0 {
-			preConsumedQuota = 0
+			preConsumedMoney = decimal.Zero
+			moneyAfter = decimal.Zero
 			freeModel = true
 		}
 	}
@@ -432,13 +502,13 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 		EstimatedPromptTokens:     promptTokens,
 		EstimatedCompletionTokens: 0,
 		PreConsumeMultiplier:      preConsumeMultiplier,
-		EstimatedQuotaBeforeGroup: quotaBeforeGroup,
-		EstimatedQuotaAfterGroup:  preConsumedQuota,
 		EstimatedTier:             trace.MatchedTier,
 		EstimatedBillingUnit:      trace.BillingUnit,
 		EstimatedFixedPrice:       trace.FixedPrice,
-		QuotaPerUnit:              common.QuotaPerUnit,
 		ExprVersion:               billingexpr.ExprVersion(exprStr),
+		BillingRate:               rate,
+		EstimatedMoneyBeforeGroup: moneyReserved,
+		EstimatedMoneyAfterGroup:  moneyAfter,
 	}
 	info.TieredBillingSnapshot = snapshot
 	info.BillingRequestInput = &requestInput
@@ -446,11 +516,14 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	priceData := hosttypes.PriceData{
 		FreeModel:         freeModel,
 		GroupRatioInfo:    groupRatioInfo,
-		QuotaToPreConsume: preConsumedQuota,
+		MoneyToPreConsume: moneyAfter,
+		BillingRate:       rate,
 	}
 
-	logger.LogDebug(c, "model_price_helper_tiered result: model=%s preConsume=%d quotaBeforeGroup=%.2f groupRatio=%.2f tier=%s", billingModelName, preConsumedQuota, quotaBeforeGroup, groupRatioInfo.GroupRatio, trace.MatchedTier)
+	logger.LogDebug(c, "model_price_helper_tiered result: model=%s preConsume=%s groupRatio=%.2f tier=%s", billingModelName, preConsumedMoney.StringFixed(8), groupRatioInfo.GroupRatio, trace.MatchedTier)
 
 	info.PriceData = priceData
+	info.BillingRate = rate
+	info.MoneyPreConsume = moneyAfter
 	return priceData, nil
 }

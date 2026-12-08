@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func insertUserForPaymentGuardTest(t *testing.T, id int, quota int) *User {
+func insertUserForPaymentGuardTest(t *testing.T, id int, quota decimal.Decimal) *User {
 	t.Helper()
 	user := &User{
 		Id:       id,
@@ -26,12 +28,12 @@ func insertSubscriptionPlanForPaymentGuardTest(t *testing.T, id int) *Subscripti
 	plan := &SubscriptionPlan{
 		Id:            id,
 		Title:         "Guard Plan",
-		PriceAmount:   9.99,
+		PriceAmount:   decimal.NewFromFloat(9.99),
 		Currency:      "USD",
 		DurationUnit:  SubscriptionDurationMonth,
 		DurationValue: 1,
 		Enabled:       true,
-		TotalAmount:   1000,
+		TotalAmount:   decimal.NewFromInt(1000),
 	}
 	require.NoError(t, DB.Create(plan).Error)
 	return plan
@@ -42,7 +44,7 @@ func insertSubscriptionOrderForPaymentGuardTest(t *testing.T, tradeNo string, us
 	order := &SubscriptionOrder{
 		UserId:          userID,
 		PlanId:          planID,
-		Money:           9.99,
+		Money:           decimal.NewFromFloat(9.99),
 		TradeNo:         tradeNo,
 		PaymentMethod:   paymentProvider,
 		PaymentProvider: paymentProvider,
@@ -56,8 +58,8 @@ func insertTopUpForPaymentGuardTest(t *testing.T, tradeNo string, userID int, pa
 	t.Helper()
 	topUp := &TopUp{
 		UserId:          userID,
-		Amount:          2,
-		Money:           9.99,
+		Amount:          decimal.NewFromInt(2),
+		Money:           decimal.NewFromFloat(9.99),
 		TradeNo:         tradeNo,
 		PaymentMethod:   paymentProvider,
 		PaymentProvider: paymentProvider,
@@ -81,7 +83,7 @@ func countUserSubscriptionsForPaymentGuardTest(t *testing.T, userID int) int64 {
 	return count
 }
 
-func getUserQuotaForPaymentGuardTest(t *testing.T, userID int) int {
+func getUserQuotaForPaymentGuardTest(t *testing.T, userID int) decimal.Decimal {
 	t.Helper()
 	var user User
 	require.NoError(t, DB.Select("quota").Where("id = ?", userID).First(&user).Error)
@@ -91,7 +93,7 @@ func getUserQuotaForPaymentGuardTest(t *testing.T, userID int) int {
 func TestRechargeWaffoPancake_RejectsMismatchedPaymentMethod(t *testing.T) {
 	truncateTables(t)
 
-	insertUserForPaymentGuardTest(t, 101, 0)
+	insertUserForPaymentGuardTest(t, 101, decimal.Zero)
 	insertTopUpForPaymentGuardTest(t, "waffo-pancake-guard", 101, PaymentProviderStripe)
 
 	err := RechargeWaffoPancake("waffo-pancake-guard")
@@ -100,7 +102,7 @@ func TestRechargeWaffoPancake_RejectsMismatchedPaymentMethod(t *testing.T) {
 	topUp := GetTopUpByTradeNo("waffo-pancake-guard")
 	require.NotNil(t, topUp)
 	assert.Equal(t, common.TopUpStatusPending, topUp.Status)
-	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 101))
+	assert.True(t, decimal.Zero.Equal(getUserQuotaForPaymentGuardTest(t, 101)), "quota = %s", getUserQuotaForPaymentGuardTest(t, 101))
 }
 
 func TestUpdatePendingTopUpStatus_RejectsMismatchedPaymentProvider(t *testing.T) {
@@ -130,7 +132,7 @@ func TestUpdatePendingTopUpStatus_RejectsMismatchedPaymentProvider(t *testing.T)
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			truncateTables(t)
-			insertUserForPaymentGuardTest(t, 150, 0)
+			insertUserForPaymentGuardTest(t, 150, decimal.Zero)
 			insertTopUpForPaymentGuardTest(t, tc.tradeNo, 150, tc.storedPaymentProvider)
 
 			err := UpdatePendingTopUpStatus(tc.tradeNo, tc.expectedPaymentProvider, tc.targetStatus)
@@ -143,7 +145,7 @@ func TestUpdatePendingTopUpStatus_RejectsMismatchedPaymentProvider(t *testing.T)
 func TestCompleteSubscriptionOrder_RejectsMismatchedPaymentProvider(t *testing.T) {
 	truncateTables(t)
 
-	insertUserForPaymentGuardTest(t, 202, 0)
+	insertUserForPaymentGuardTest(t, 202, decimal.Zero)
 	plan := insertSubscriptionPlanForPaymentGuardTest(t, 301)
 	insertSubscriptionOrderForPaymentGuardTest(t, "sub-guard-order", 202, plan.Id, PaymentProviderStripe)
 
@@ -162,7 +164,7 @@ func TestCompleteSubscriptionOrder_RejectsMismatchedPaymentProvider(t *testing.T
 func TestExpireSubscriptionOrder_RejectsMismatchedPaymentProvider(t *testing.T) {
 	truncateTables(t)
 
-	insertUserForPaymentGuardTest(t, 303, 0)
+	insertUserForPaymentGuardTest(t, 303, decimal.Zero)
 	plan := insertSubscriptionPlanForPaymentGuardTest(t, 401)
 	insertSubscriptionOrderForPaymentGuardTest(t, "sub-expire-guard", 303, plan.Id, PaymentProviderStripe)
 
@@ -178,8 +180,8 @@ func createEpayTestOrder(t *testing.T, userId int, tradeNo string, provider stri
 	t.Helper()
 	topUp := TopUp{
 		UserId:          userId,
-		Amount:          2,
-		Money:           10.0,
+		Amount:          decimal.NewFromInt(2),
+		Money:           decimal.NewFromFloat(10.0),
 		TradeNo:         tradeNo,
 		PaymentMethod:   "alipay",
 		PaymentProvider: provider,
@@ -193,17 +195,18 @@ func createEpayTestOrder(t *testing.T, userId int, tradeNo string, provider stri
 func TestRechargeEpayCreditsQuotaExactlyOnce(t *testing.T) {
 	truncateTables(t)
 
-	oldQuotaPerUnit := common.QuotaPerUnit
-	common.QuotaPerUnit = 500000
-	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	savedRate := operation_setting.GetGeneralSetting().BillingRate
+	operation_setting.GetGeneralSetting().BillingRate = 1
+	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
-	user := insertUserForPaymentGuardTest(t, 501, 0)
+	user := insertUserForPaymentGuardTest(t, 501, decimal.Zero)
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTONCE", PaymentProviderEpay, common.TopUpStatusPending)
 
 	alreadyDone, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
-	assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
+	// money = Amount(2) * BillingRate(1) = 2, 8dp.
+	assert.True(t, decimal.NewFromInt(2).Equal(getUserQuotaForPaymentGuardTest(t, user.Id)), "quota = %s", getUserQuotaForPaymentGuardTest(t, user.Id))
 
 	reloaded := GetTopUpByTradeNo(order.TradeNo)
 	require.NotNil(t, reloaded)
@@ -213,45 +216,46 @@ func TestRechargeEpayCreditsQuotaExactlyOnce(t *testing.T) {
 	alreadyDone, err = RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
 	require.NoError(t, err)
 	assert.True(t, alreadyDone)
-	assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
+	assert.True(t, decimal.NewFromInt(2).Equal(getUserQuotaForPaymentGuardTest(t, user.Id)), "quota = %s", getUserQuotaForPaymentGuardTest(t, user.Id))
 }
 
 func TestRechargeEpayKeepsRedisAndDatabaseCreditInSync(t *testing.T) {
 	truncateTables(t)
 	useUserCacheMiniRedis(t)
 
-	oldQuotaPerUnit := common.QuotaPerUnit
-	common.QuotaPerUnit = 5
-	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	savedRate := operation_setting.GetGeneralSetting().BillingRate
+	operation_setting.GetGeneralSetting().BillingRate = 1
+	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
-	user := insertUserForPaymentGuardTest(t, 502, 7)
+	user := insertUserForPaymentGuardTest(t, 502, decimal.NewFromInt(7))
 	require.NoError(t, populateUserCache(*user))
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTREDISSYNC", PaymentProviderEpay, common.TopUpStatusPending)
 
 	alreadyDone, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
-	assert.Equal(t, 17, getUserQuotaForPaymentGuardTest(t, user.Id))
+	// 7 + 2 = 9 money-only.
+	assert.True(t, decimal.NewFromInt(9).Equal(getUserQuotaForPaymentGuardTest(t, user.Id)), "quota = %s", getUserQuotaForPaymentGuardTest(t, user.Id))
 	cached, err := cacheGetUserBase(user.Id)
 	require.NoError(t, err)
-	assert.Equal(t, 17, cached.Quota)
+	assert.True(t, decimal.NewFromInt(9).Equal(cached.Quota), "cached quota = %s", cached.Quota)
 
 	alreadyDone, err = RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
 	require.NoError(t, err)
 	assert.True(t, alreadyDone)
 	cached, err = cacheGetUserBase(user.Id)
 	require.NoError(t, err)
-	assert.Equal(t, 17, cached.Quota)
+	assert.True(t, decimal.NewFromInt(9).Equal(cached.Quota), "cached quota = %s", cached.Quota)
 }
 
 func TestRechargeEpayUpdatesPaymentMethodToActual(t *testing.T) {
 	truncateTables(t)
 
-	oldQuotaPerUnit := common.QuotaPerUnit
-	common.QuotaPerUnit = 500000
-	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	savedRate := operation_setting.GetGeneralSetting().BillingRate
+	operation_setting.GetGeneralSetting().BillingRate = 1
+	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
-	user := insertUserForPaymentGuardTest(t, 503, 0)
+	user := insertUserForPaymentGuardTest(t, 503, decimal.Zero)
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTMETHOD", PaymentProviderEpay, common.TopUpStatusPending)
 
 	alreadyDone, err := RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1")
@@ -261,30 +265,30 @@ func TestRechargeEpayUpdatesPaymentMethodToActual(t *testing.T) {
 	reloaded := GetTopUpByTradeNo(order.TradeNo)
 	require.NotNil(t, reloaded)
 	assert.Equal(t, "wxpay", reloaded.PaymentMethod)
-	assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
+	assert.True(t, decimal.NewFromInt(2).Equal(getUserQuotaForPaymentGuardTest(t, user.Id)), "quota = %s", getUserQuotaForPaymentGuardTest(t, user.Id))
 }
 
 func TestRechargeEpayRejectsForeignAndNonPendingOrders(t *testing.T) {
 	truncateTables(t)
 
-	oldQuotaPerUnit := common.QuotaPerUnit
-	common.QuotaPerUnit = 500000
-	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	savedRate := operation_setting.GetGeneralSetting().BillingRate
+	operation_setting.GetGeneralSetting().BillingRate = 1
+	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
-	user := insertUserForPaymentGuardTest(t, 504, 7)
+	user := insertUserForPaymentGuardTest(t, 504, decimal.NewFromInt(7))
 
 	t.Run("order from another payment provider", func(t *testing.T) {
 		order := createEpayTestOrder(t, user.Id, "EPAYTESTSTRIPE", PaymentProviderStripe, common.TopUpStatusPending)
 		_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
 		assert.ErrorIs(t, err, ErrPaymentMethodMismatch)
-		assert.Equal(t, 7, getUserQuotaForPaymentGuardTest(t, user.Id))
+		assert.True(t, decimal.NewFromInt(7).Equal(getUserQuotaForPaymentGuardTest(t, user.Id)), "quota = %s", getUserQuotaForPaymentGuardTest(t, user.Id))
 	})
 
 	t.Run("order that is not pending", func(t *testing.T) {
 		order := createEpayTestOrder(t, user.Id, "EPAYTESTEXPIRED", PaymentProviderEpay, common.TopUpStatusExpired)
 		_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
 		assert.ErrorIs(t, err, ErrTopUpStatusInvalid)
-		assert.Equal(t, 7, getUserQuotaForPaymentGuardTest(t, user.Id))
+		assert.True(t, decimal.NewFromInt(7).Equal(getUserQuotaForPaymentGuardTest(t, user.Id)), "quota = %s", getUserQuotaForPaymentGuardTest(t, user.Id))
 	})
 
 	t.Run("missing order", func(t *testing.T) {
@@ -296,42 +300,55 @@ func TestRechargeEpayRejectsForeignAndNonPendingOrders(t *testing.T) {
 func TestRechargeEpayRejectsQuotaOverflowBeforeCompletingOrder(t *testing.T) {
 	truncateTables(t)
 
-	oldQuotaPerUnit := common.QuotaPerUnit
-	common.QuotaPerUnit = float64(common.MaxWalletQuota + 1)
-	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	savedRate := operation_setting.GetGeneralSetting().BillingRate
+	operation_setting.GetGeneralSetting().BillingRate = 1
+	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
-	user := insertUserForPaymentGuardTest(t, 505, 3)
-	order := createEpayTestOrder(t, user.Id, "EPAYTESTOVERFLOW", PaymentProviderEpay, common.TopUpStatusPending)
+	user := insertUserForPaymentGuardTest(t, 505, decimal.NewFromInt(3))
+	// money = Amount * BillingRate; Amount = MaxMoney + 1 overflows the ledger.
+	overflowAmount := common.MaxMoney.Add(decimal.NewFromInt(1))
+	topUp := TopUp{
+		UserId:          user.Id,
+		Amount:          overflowAmount,
+		Money:           decimal.NewFromFloat(10.0),
+		TradeNo:         "EPAYTESTOVERFLOW",
+		PaymentMethod:   "alipay",
+		PaymentProvider: PaymentProviderEpay,
+		CreateTime:      common.GetTimestamp(),
+		Status:          common.TopUpStatusPending,
+	}
+	require.NoError(t, DB.Create(&topUp).Error)
 
-	_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+	_, err := RechargeEpay(topUp.TradeNo, "alipay", "127.0.0.1")
 	require.Error(t, err)
-	assert.Equal(t, 3, getUserQuotaForPaymentGuardTest(t, user.Id))
-	assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
+	assert.True(t, decimal.NewFromInt(3).Equal(getUserQuotaForPaymentGuardTest(t, user.Id)), "quota = %s", getUserQuotaForPaymentGuardTest(t, user.Id))
+	assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, topUp.TradeNo))
 }
 
 func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
-	oldQuotaPerUnit := common.QuotaPerUnit
-	common.QuotaPerUnit = 500000
-	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
+	savedRate := operation_setting.GetGeneralSetting().BillingRate
+	operation_setting.GetGeneralSetting().BillingRate = 1
+	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
 	testCases := []struct {
 		name         string
-		currentQuota int
+		currentQuota decimal.Decimal
 		wantErr      bool
-		wantQuota    int
+		wantQuota    decimal.Decimal
 		wantStatus   string
 	}{
 		{
 			name:         "allows exact highest representable wallet balance",
-			currentQuota: common.MaxWalletQuota - 1_000_000,
-			wantQuota:    common.MaxWalletQuota,
+			currentQuota: common.MaxMoney.Sub(decimal.NewFromInt(2)),
+			wantErr:      false,
+			wantQuota:    common.MaxMoney,
 			wantStatus:   common.TopUpStatusSuccess,
 		},
 		{
 			name:         "rejects balance above wallet quota domain",
-			currentQuota: common.MaxWalletQuota - 999_999,
+			currentQuota: common.MaxMoney.Sub(decimal.NewFromInt(1)),
 			wantErr:      true,
-			wantQuota:    common.MaxWalletQuota - 999_999,
+			wantQuota:    common.MaxMoney.Sub(decimal.NewFromInt(1)),
 			wantStatus:   common.TopUpStatusPending,
 		},
 	}
@@ -348,7 +365,10 @@ func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			assert.Equal(t, tc.wantQuota, getUserQuotaForPaymentGuardTest(t, user.Id))
+			got := getUserQuotaForPaymentGuardTest(t, user.Id)
+			// SQLite stores decimal(24,8) as float: MaxMoney-near values lose 1 minor unit.
+			// Single-track tolerance: 1e-6 (money-only, 8dp).
+			assert.True(t, tc.wantQuota.Sub(got).Abs().LessThan(decimal.NewFromFloat(0.000001)), "quota = %s want %s", got, tc.wantQuota)
 			assert.Equal(t, tc.wantStatus, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
 		})
 	}

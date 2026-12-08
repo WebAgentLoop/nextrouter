@@ -81,21 +81,19 @@ func shouldChargeViolationFee(err *types.NewAPIError) bool {
 	return HasCSAMViolationMarker(err)
 }
 
-func calcViolationFeeQuota(amount, groupRatio float64) int {
+func calcViolationFeeMoney(amount, groupRatio float64, rate float64) decimal.Decimal {
 	if amount <= 0 {
-		return 0
+		return decimal.Zero
 	}
 	if groupRatio <= 0 {
-		return 0
+		return decimal.Zero
 	}
-	quota := common.QuotaFromDecimal(decimal.NewFromFloat(amount).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
-		Mul(decimal.NewFromFloat(groupRatio)).
-		Round(0))
-	if quota <= 0 {
-		return 0
+	// Single-track: money = amount(USD) * groupRatio * BillingRate (8dp).
+	money, _ := common.MoneyFromDecimalChecked(decimal.NewFromFloat(amount).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromFloat(rate)))
+	if money.LessThanOrEqual(decimal.Zero) {
+		return decimal.Zero
 	}
-	return quota
+	return money
 }
 
 // ChargeViolationFeeIfNeeded charges an additional fee after the normal flow finishes (including refund).
@@ -117,18 +115,18 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 	}
 
 	groupRatio := relayInfo.PriceData.GroupRatioInfo.GroupRatio
-	feeQuota := calcViolationFeeQuota(settings.ViolationDeductionAmount, groupRatio)
-	if feeQuota <= 0 {
+	feeMoney := calcViolationFeeMoney(settings.ViolationDeductionAmount, groupRatio, relayInfo.BillingRate)
+	if feeMoney.LessThanOrEqual(decimal.Zero) {
 		return false
 	}
 
-	if err := PostConsumeQuota(relayInfo, feeQuota, 0, true); err != nil {
+	if err := PostConsumeQuota(relayInfo, feeMoney, decimal.Zero, true); err != nil {
 		logger.LogError(ctx, common.LogText("failed to charge violation fee: %s", err.Error()))
 		return false
 	}
 
-	model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, feeQuota)
-	model.UpdateChannelUsedQuota(relayInfo.ChannelId, feeQuota)
+	model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, feeMoney)
+	model.UpdateChannelUsedQuota(relayInfo.ChannelId, feeMoney)
 
 	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
 	tokenName := ctx.GetString("token_name")
@@ -138,7 +136,7 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 	other.MergePublic(map[string]any{
 		"violation_fee":        true,
 		"violation_fee_code":   string(types.ErrorCodeViolationFeeGrokCSAM),
-		"fee_quota":            feeQuota,
+		"fee_money":            feeMoney.String(),
 		"base_amount":          settings.ViolationDeductionAmount,
 		"group_ratio":          groupRatio,
 		"status_code":          apiErr.StatusCode,
@@ -151,7 +149,7 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 		ChannelId:      relayInfo.ChannelId,
 		ModelName:      relayInfo.OriginModelName,
 		TokenName:      tokenName,
-		Quota:          feeQuota,
+		Quota:          feeMoney,
 		Content:        []*common.Message{common.NewMessage("Violation fee charged")},
 		TokenId:        relayInfo.TokenId,
 		UseTimeSeconds: int(useTimeSeconds),

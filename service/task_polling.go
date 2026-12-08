@@ -23,6 +23,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/samber/lo"
+	"github.com/shopspring/decimal"
 )
 
 // TaskPollingAdaptor 定义轮询所需的最小适配器接口，避免 service -> relay 的循环依赖
@@ -31,8 +32,8 @@ type TaskPollingAdaptor interface {
 	FetchTask(baseURL string, key string, task *model.Task, proxy string) (*http.Response, error)
 	ParseTaskResult(task *model.Task, resp *http.Response, body []byte) (*relaycommon.TaskInfo, error)
 	// AdjustBillingOnComplete 在任务到达终态（成功/失败）时由轮询循环调用。
-	// 返回正数触发差额结算（补扣/退还），返回 0 保持预扣费金额不变。
-	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int
+	// 返回正本位币触发差额结算（补扣/退还），返回 Zero 保持预扣费金额不变。
+	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) decimal.Decimal
 }
 
 type BatchTaskPollingAdaptor interface {
@@ -122,7 +123,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			task.FailReason = legacyReason
 			// 旧系统任务明确不退款，随终态 CAS 一并清掉 quota，
 			// 避免留下可再次退款的计费状态。
-			task.Quota = 0
+			task.Quota = decimal.Zero
 		} else {
 			task.FailReason = reason
 		}
@@ -137,7 +138,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			continue
 		}
 		timedOutCount++
-		if !isLegacy && task.Quota != 0 {
+		if !isLegacy && !task.Quota.IsZero() {
 			RefundTaskQuota(ctx, task, reason)
 		}
 		reportFinalTask(task)
@@ -708,7 +709,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
 	perfmetrics.RecordTaskResult(task, taskResult)
 	billingSettled := settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
-	if task.Status == model.TaskStatusFailure && !billingSettled && task.Quota != 0 {
+	if task.Status == model.TaskStatusFailure && !billingSettled && !task.Quota.IsZero() {
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}
 	reportFinalTask(task)
@@ -779,15 +780,15 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		}
 		result, usageFacts, err := EvaluateTaskCompletionUsage(bc.TieredSnapshot, taskResult.UsageFacts)
 		if err != nil {
-			logger.LogWarn(ctx, common.LogText("task %s expression settlement failed, keeping the pre-consumed quota: %v", task.TaskID, err))
+			logger.LogWarn(ctx, common.LogText("task %s expression settlement failed, keeping the pre-consumed money: %v", task.TaskID, err))
 			return true
 		}
-		if result.Clamp != nil {
-			logger.LogWarn(ctx, common.LogText("task %s expression settlement quota was clamped: %+v", task.TaskID, result.Clamp))
+		if result.MoneyClamp != nil {
+			logger.LogWarn(ctx, common.LogText("task %s expression settlement money was clamped: %+v", task.TaskID, result.MoneyClamp))
 		}
 		bc.TieredSnapshot.UsageFacts = usageFacts
 		bc.TieredSnapshot.EstimatedTier = result.MatchedTier
-		RecalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, common.NewMessage("Settled by the task usage expression"), result.Clamp)
+		RecalculateTaskQuota(ctx, task, result.ActualMoneyAfterGroup, common.NewMessage("Settled by the task usage expression"), result.MoneyClamp)
 		return true
 	}
 	// 按次计费的成功任务保持预扣；失败任务由调用方全额退款。
@@ -795,9 +796,9 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		logger.LogInfo(ctx, common.LogText("task %s is billed per request, skipping difference settlement", task.TaskID))
 		return false
 	}
-	// 优先让 adaptor 决定最终额度。
-	if actualQuota := adaptor.AdjustBillingOnComplete(task, taskResult); actualQuota > 0 {
-		RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("Adjusted by the channel adaptor"))
+	// 优先让 adaptor 决定最终额度（本位币）。
+	if actualMoney := adaptor.AdjustBillingOnComplete(task, taskResult); !actualMoney.IsZero() && actualMoney.GreaterThan(decimal.Zero) {
+		RecalculateTaskQuota(ctx, task, actualMoney, common.NewMessage("Adjusted by the channel adaptor"))
 		return true
 	}
 	// 回退到 token 重算。

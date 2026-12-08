@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,20 +80,20 @@ func TestBuildAlphaSearchRequestBodyRewritesModel(t *testing.T) {
 }
 
 type recordedSettlement struct {
-	settled  []int
+	settled  []decimal.Decimal
 	refunded bool
 }
 
-func (s *recordedSettlement) Settle(quota int) error {
-	s.settled = append(s.settled, quota)
+func (s *recordedSettlement) Settle(actualMoney decimal.Decimal) error {
+	s.settled = append(s.settled, actualMoney)
 	return nil
 }
-func (s *recordedSettlement) Refund(*gin.Context)    { s.refunded = true }
-func (*recordedSettlement) NeedsRefund() bool        { return false }
-func (*recordedSettlement) GetPreConsumedQuota() int { return 0 }
-func (*recordedSettlement) Reserve(int) error        { return nil }
+func (s *recordedSettlement) Refund(*gin.Context)                { s.refunded = true }
+func (*recordedSettlement) NeedsRefund() bool                    { return false }
+func (*recordedSettlement) GetPreConsumedQuota() decimal.Decimal { return decimal.Zero }
+func (*recordedSettlement) Reserve(decimal.Decimal) error        { return nil }
 
-func (*recordedSettlement) ReserveBeforeSubmit(int) error { return nil }
+func (*recordedSettlement) ReserveBeforeSubmit(decimal.Decimal) error { return nil }
 
 // /v1/tools/search and /v1/tools/fetch follow /v1/alpha/search: the raw body
 // reaches /v1/tools/* unchanged and the response returns unchanged. With only
@@ -113,20 +114,20 @@ func TestDeepSeekToolsHelper(t *testing.T) {
 	tests := []struct {
 		name, path, body, response string
 		channelType, status        int
-		settled                    []int
+		settled                    []string
 		refunded                   bool
 	}{
 		{name: "search with results", path: search, body: `{"query":"deepseek","count":2,"future_field":{"nested":true}}`,
-			response: results, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, settled: []int{375}},
+			response: results, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, settled: []string{"0.00075"}},
 		{name: "search without results", path: search, body: `{"query":"site:none.invalid deepseek"}`,
 			response: `{"results":[]}`, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, refunded: true},
 		{name: "fetch with page content", path: fetch, body: `{"url":"https://example.com/"}`,
-			response: `{"title":"Example Domain","content":"# Example Domain"}`, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, settled: []int{375}},
+			response: `{"title":"Example Domain","content":"# Example Domain"}`, channelType: constant.ChannelTypeDeepSeek, status: http.StatusOK, settled: []string{"0.00075"}},
 		{name: "fetch failure keeps its status", path: fetch, body: `{"url":"https://example.com/missing"}`,
 			response:    `{"error":{"message":"failed to fetch URL","type":"not_found_error","param":null,"code":"invalid_request_error"}}`,
 			channelType: constant.ChannelTypeDeepSeek, status: http.StatusNotFound},
 		{name: "search through a New API channel", path: search, body: `{"query":"deepseek"}`,
-			response: results, channelType: constant.ChannelTypeNewAPI, status: http.StatusOK, settled: []int{375}},
+			response: results, channelType: constant.ChannelTypeNewAPI, status: http.StatusOK, settled: []string{"0.00075"}},
 		{name: "channel without the endpoint", path: search, body: `{"query":"deepseek"}`, channelType: constant.ChannelTypeOpenAI},
 	}
 	for _, tc := range tests {
@@ -172,7 +173,10 @@ func TestDeepSeekToolsHelper(t *testing.T) {
 			}
 			assert.Equal(t, tc.path, gotPath)
 			assert.Equal(t, tc.body, string(gotBody))
-			assert.Equal(t, tc.settled, settlement.settled)
+			require.Len(t, settlement.settled, len(tc.settled))
+			for i, want := range tc.settled {
+				assert.True(t, decimal.RequireFromString(want).Equal(settlement.settled[i]), "settled %s want %s", settlement.settled[i], want)
+			}
 			assert.Equal(t, tc.refunded, settlement.refunded)
 			if tc.status != http.StatusOK {
 				require.NotNil(t, apiErr)

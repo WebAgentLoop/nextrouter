@@ -2,21 +2,30 @@ package billingexpr
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 )
 
-// quotaConversion converts raw expression output to quota based on the
-// expression version. This is the central dispatch point for future versions
-// that may use a different conversion formula.
-func quotaConversion(exprOutput float64, snap *BillingSnapshot) float64 {
+// effectiveRate normalizes a snapshot-carried USD -> base-currency
+// multiplier, falling back to 1 for legacy snapshots that predate the
+// BillingRate field.
+func effectiveRate(rate float64) float64 {
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
+		return 1
+	}
+	return rate
+}
+
+// usdFromCost converts raw expression output to USD. Task expressions return
+// USD directly; ordinary expressions return USD * 1M (i.e. $/1M-tokens
+// coefficients, with fixed() scaled by 1M to match).
+func usdFromCost(exprOutput float64, snap *BillingSnapshot) decimal.Decimal {
 	if snap.TaskUsageBilling {
-		return exprOutput * snap.QuotaPerUnit
+		return decimal.NewFromFloat(exprOutput)
 	}
-	switch snap.ExprVersion {
-	default: // v1: coefficients are $/1M tokens prices
-		return exprOutput / 1_000_000 * snap.QuotaPerUnit
-	}
+	return decimal.NewFromFloat(exprOutput).Div(decimal.NewFromInt(1_000_000))
 }
 
 // ComputeTieredQuota runs the Expr from a frozen BillingSnapshot against
@@ -34,20 +43,28 @@ func ComputeTieredQuotaWithRequest(snap *BillingSnapshot, params TokenParams, re
 		return TieredResult{}, err
 	}
 
-	quotaBeforeGroup := quotaConversion(cost, snap)
-	afterGroup, clamp := common.QuotaRoundChecked(quotaBeforeGroup * snap.GroupRatio)
+	// Single-track: settle money only.
+	// money = USD * BillingRate * GroupRatio (8dp), fail-fast on saturation.
+	rate := effectiveRate(snap.BillingRate)
+	group := decimal.NewFromFloat(snap.GroupRatio)
+	usd := usdFromCost(cost, snap)
+	moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(usd.Mul(decimal.NewFromFloat(rate)))
+	moneyAfter, moneyAfterClamp := common.MoneyFromDecimalChecked(usd.Mul(decimal.NewFromFloat(rate)).Mul(group))
+	if moneyClamp == nil {
+		moneyClamp = moneyAfterClamp
+	}
 	crossed := trace.MatchedTier != snap.EstimatedTier
 
 	result := TieredResult{
 		ImageCount:             trace.ImageCount,
 		BillingUnit:            trace.BillingUnit,
 		FixedPrice:             trace.FixedPrice,
-		ActualQuotaBeforeGroup: quotaBeforeGroup,
-		ActualQuotaAfterGroup:  afterGroup,
+		ActualMoneyBeforeGroup: moneyBefore,
+		ActualMoneyAfterGroup:  moneyAfter,
 		MatchedTier:            trace.MatchedTier,
 		RequestRules:           trace.RequestRules,
 		CrossedTier:            crossed,
-		Clamp:                  clamp,
+		MoneyClamp:             moneyClamp,
 	}
 	if trace.BillingUnit == BillingUnitToken && UsedVarsByHash(snap.ExprString, snap.ExprHash)["img_cr"] {
 		result.BillingTokens = &params

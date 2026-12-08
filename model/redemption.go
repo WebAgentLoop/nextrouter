@@ -6,23 +6,24 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/shopspring/decimal"
 
 	"gorm.io/gorm"
 )
 
 type Redemption struct {
-	Id           int            `json:"id"`
-	UserId       int            `json:"user_id"`
-	Key          string         `json:"key" gorm:"type:char(32);uniqueIndex"`
-	Status       int            `json:"status" gorm:"default:1"`
-	Name         string         `json:"name" gorm:"index"`
-	Quota        int            `json:"quota" gorm:"default:100"`
-	CreatedTime  int64          `json:"created_time" gorm:"bigint"`
-	RedeemedTime int64          `json:"redeemed_time" gorm:"bigint"`
-	Count        int            `json:"count" gorm:"-:all"` // only for api request
-	UsedUserId   int            `json:"used_user_id"`
-	DeletedAt    gorm.DeletedAt `gorm:"index"`
-	ExpiredTime  int64          `json:"expired_time" gorm:"bigint"` // 过期时间，0 表示不过期
+	Id           int             `json:"id"`
+	UserId       int             `json:"user_id"`
+	Key          string          `json:"key" gorm:"type:char(32);uniqueIndex"`
+	Status       int             `json:"status" gorm:"default:1"`
+	Name         string          `json:"name" gorm:"index"`
+	Quota        decimal.Decimal `json:"quota" gorm:"type:decimal(24,8);default:0"`
+	CreatedTime  int64           `json:"created_time" gorm:"bigint"`
+	RedeemedTime int64           `json:"redeemed_time" gorm:"bigint"`
+	Count        int             `json:"count" gorm:"-:all"` // only for api request
+	UsedUserId   int             `json:"used_user_id"`
+	DeletedAt    gorm.DeletedAt  `gorm:"index"`
+	ExpiredTime  int64           `json:"expired_time" gorm:"bigint"` // 过期时间，0 表示不过期
 }
 
 func GetAllRedemptions(startIdx int, num int) (redemptions []*Redemption, total int64, err error) {
@@ -133,12 +134,12 @@ func GetRedemptionById(id int) (*Redemption, error) {
 	return &redemption, err
 }
 
-func Redeem(key string, userId int) (quota int, err error) {
+func Redeem(key string, userId int) (quota decimal.Decimal, err error) {
 	if key == "" {
-		return 0, errors.New("redemption code not provided")
+		return decimal.Zero, errors.New("redemption code not provided")
 	}
 	if userId == 0 {
-		return 0, errors.New("invalid user id")
+		return decimal.Zero, errors.New("invalid user id")
 	}
 	redemption := &Redemption{}
 
@@ -178,18 +179,18 @@ func Redeem(key string, userId int) (quota int, err error) {
 	})
 	if err != nil {
 		common.SysError(common.LogText("redemption failed: %s", err.Error()))
-		return 0, ErrRedeemFailed
+		return decimal.Zero, ErrRedeemFailed
 	}
 	syncCreditUserQuotaCache(userId, redemption.Quota, common.LogText("redemption"))
-	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(redemption.Quota), "id": redemption.Id}))
+	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatMoney(redemption.Quota), "id": redemption.Id}))
 	return redemption.Quota, nil
 }
 
 func (redemption *Redemption) Insert() error {
-	if redemption.Quota <= 0 {
+	if redemption.Quota.LessThanOrEqual(decimal.Zero) {
 		return errors.New("redemption quota must be positive")
 	}
-	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
+	if err := common.ValidateMoney(redemption.Quota); err != nil {
 		return err
 	}
 	var err error
@@ -204,10 +205,10 @@ func (redemption *Redemption) SelectUpdate() error {
 
 // Update Make sure your token's fields is completed, because this will update non-zero values
 func (redemption *Redemption) Update() error {
-	if redemption.Quota <= 0 {
+	if redemption.Quota.LessThanOrEqual(decimal.Zero) {
 		return errors.New("redemption quota must be positive")
 	}
-	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
+	if err := common.ValidateMoney(redemption.Quota); err != nil {
 		return err
 	}
 	var err error

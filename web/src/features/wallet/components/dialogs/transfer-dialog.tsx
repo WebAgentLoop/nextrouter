@@ -26,19 +26,17 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   formatQuota,
+  getEditableQuotaStep,
   parseQuotaFromDollars,
   quotaUnitsToDollars,
 } from '@/lib/format'
-import {
-  DEFAULT_CURRENCY_CONFIG,
-  useSystemConfigStore,
-} from '@/stores/system-config-store'
 
 interface TransferDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: (amount: number) => Promise<boolean>
   availableQuota: number
+  availableMoney?: number | null
   transferring: boolean
 }
 
@@ -47,30 +45,32 @@ export function TransferDialog({
   onOpenChange,
   onConfirm,
   availableQuota,
+  availableMoney,
   transferring,
 }: TransferDialogProps) {
   const { t } = useTranslation()
-  const currencyConfig = useSystemConfigStore((state) => state.config.currency)
-  const minimumQuota = Math.ceil(
-    currencyConfig.quotaPerUnit > 0
-      ? currencyConfig.quotaPerUnit
-      : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
-  )
-  const minimumAmount = quotaUnitsToDollars(minimumQuota)
-  const maximumAmount = quotaUnitsToDollars(availableQuota)
+  // Phase 4a: input and display are base money. Legacy quota bridge remains
+  // only for the API payload until Phase 4b migrates the column.
+  const minimumAmount = 1
+  const maximumAmount = quotaUnitsToDollars(availableQuota, availableMoney)
   const [amount, setAmount] = useState(minimumAmount)
   const transferQuota = parseQuotaFromDollars(amount)
+  const availableQuotaUnits =
+    availableQuota > 0 ? availableQuota : transferQuota
   const canTransfer =
     Number.isFinite(amount) &&
-    transferQuota >= minimumQuota &&
-    transferQuota <= availableQuota
+    amount >= minimumAmount &&
+    amount <= maximumAmount &&
+    transferQuota > 0 &&
+    transferQuota <= availableQuotaUnits
 
   useEffect(() => {
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAmount(minimumAmount)
     }
-  }, [minimumAmount, open])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
 
   const handleConfirm = async () => {
     if (!canTransfer) return
@@ -101,10 +101,7 @@ export function TransferDialog({
           >
             {t('Cancel')}
           </Button>
-          <Button
-            onClick={handleConfirm}
-            disabled={transferring || !canTransfer}
-          >
+          <Button onClick={handleConfirm} disabled={transferring || !canTransfer}>
             {transferring && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
             {t('Transfer')}
           </Button>
@@ -117,7 +114,7 @@ export function TransferDialog({
             {t('Available Rewards')}
           </Label>
           <div className='text-2xl font-semibold'>
-            {formatQuota(availableQuota)}
+            {formatQuota(availableQuota, availableMoney)}
           </div>
         </div>
 
@@ -135,11 +132,11 @@ export function TransferDialog({
             onChange={(e) => setAmount(Number(e.target.value))}
             min={minimumAmount}
             max={maximumAmount}
-            step={minimumAmount}
+            step={getEditableQuotaStep()}
             className='font-mono text-lg'
           />
           <p className='text-muted-foreground text-xs'>
-            {t('Minimum:')} {formatQuota(minimumQuota)}
+            {t('Minimum:')} {formatQuota(parseQuotaFromDollars(minimumAmount), minimumAmount)}
           </p>
         </div>
       </div>

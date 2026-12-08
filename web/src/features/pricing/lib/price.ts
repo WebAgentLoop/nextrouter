@@ -55,7 +55,11 @@ export function stripTrailingZeros(formatted: string): string {
 }
 
 /**
- * Calculate token price in USD.
+ * Calculate token price in base currency (per unit before /M//K split).
+ *
+ * Phase 4a: `basePrice(本位币) * GroupRatio` direct display. The legacy
+ * `*2` ($2/1M at 1x, a 500k-units residual) is removed; `BillingRate`
+ * conversion happens once in the formatter.
  *
  * Returns NaN when the required ratio field is missing/null so callers can
  * skip rendering that price type.
@@ -65,7 +69,7 @@ export function calculateTokenPrice(
   type: PriceType,
   ratio: number
 ): number {
-  const base = model.model_ratio * 2 * ratio
+  const base = model.model_ratio * ratio
 
   switch (type) {
     case 'input':
@@ -128,14 +132,22 @@ function hasRatio(value: number | null | undefined): boolean {
  *    - formatBillingCurrencyFromUSD(0.571) → 0.571 × 7 = ¥4 ✓
  *    - Normal price: ¥7, Recharge price: ¥4 (cheaper!)
  */
+/**
+ * Apply recharge/discount rate to a base price.
+ *
+ * Phase 4a keeps discount semantics only: `0.8` = 20% off, `1.1` = 10%
+ * bonus credit. No exchange-rate pre-division — the formatter displays base
+ * money directly, so double conversion would corrupt the price.
+ */
 function applyRechargeRate(
   price: number,
   showWithRecharge: boolean,
   priceRate: number,
-  usdExchangeRate: number
+  _usdExchangeRate = 1
 ): number {
   if (!showWithRecharge) return price
-  return (price * priceRate) / usdExchangeRate
+  if (!Number.isFinite(priceRate) || priceRate <= 0) return price
+  return price * priceRate
 }
 
 /**

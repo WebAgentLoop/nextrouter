@@ -13,6 +13,7 @@ import (
 	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 type Adaptor interface {
@@ -62,12 +63,12 @@ type TaskAdaptor interface {
 	// Return nil if no adjustment is needed.
 	AdjustBillingOnSubmit(info *relaycommon.RelayInfo, taskData []byte) map[string]float64
 
-	// AdjustBillingOnComplete returns the actual quota when a task reaches a
+	// AdjustBillingOnComplete returns the actual money when a task reaches a
 	// terminal state (success/failure) during polling.
 	// Called by the polling loop after ParseTaskResult.
 	// Return a positive value to trigger delta settlement (supplement / refund).
-	// Return 0 to keep the pre-charged amount unchanged.
-	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int
+	// Return Zero to keep the pre-charged amount unchanged.
+	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) decimal.Decimal
 
 	// ── Request / Response ───────────────────────────────────────────
 

@@ -44,14 +44,8 @@ type tokenResponse struct {
 	AutoGroups []string `json:"auto_groups"`
 }
 
-func maxTokenQuota() int {
-	quota, err := common.WalletQuotaFromDecimalStrict(
-		decimal.NewFromInt(1_000_000_000).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
-	)
-	if err != nil {
-		return common.MaxWalletQuota
-	}
-	return quota
+func maxTokenQuota() decimal.Decimal {
+	return common.MaxMoney
 }
 
 func buildMaskedTokenResponse(token *model.Token) *tokenResponse {
@@ -219,12 +213,17 @@ func GetTokenStatus(c *gin.Context) {
 	if expiredAt == -1 {
 		expiredAt = 0
 	}
+	// Single-track: base money only.
+	remainMoney := token.RemainQuota
 	c.JSON(http.StatusOK, gin.H{
-		"object":          "credit_summary",
-		"total_granted":   token.RemainQuota,
-		"total_used":      0, // not supported currently
-		"total_available": token.RemainQuota,
-		"expires_at":      expiredAt * 1000,
+		"object":                "credit_summary",
+		"total_granted":         token.RemainQuota,
+		"total_used":            0, // not supported currently
+		"total_available":       token.RemainQuota,
+		"total_available_money": remainMoney.InexactFloat64(),
+		"base_currency_symbol":  operation_setting.GetBaseCurrencySymbol(),
+		"billing_rate":          operation_setting.GetBillingRate(),
+		"expires_at":            expiredAt * 1000,
 	})
 }
 
@@ -263,7 +262,7 @@ func GetTokenUsage(c *gin.Context) {
 	data := gin.H{
 		"object":               "token_usage",
 		"name":                 token.Name,
-		"total_granted":        token.RemainQuota + token.UsedQuota,
+		"total_granted":        token.RemainQuota.Add(token.UsedQuota),
 		"total_used":           token.UsedQuota,
 		"total_available":      token.RemainQuota,
 		"unlimited_quota":      token.UnlimitedQuota,
@@ -271,10 +270,16 @@ func GetTokenUsage(c *gin.Context) {
 		"model_limits_enabled": token.ModelLimitsEnabled,
 		"expires_at":           expiredAt,
 	}
+	// Single-track: base money only.
+	data["total_granted_money"] = token.RemainQuota.Add(token.UsedQuota).InexactFloat64()
+	data["total_used_money"] = token.UsedQuota.InexactFloat64()
+	data["total_available_money"] = token.RemainQuota.InexactFloat64()
+	data["base_currency_symbol"] = operation_setting.GetBaseCurrencySymbol()
+	data["billing_rate"] = operation_setting.GetBillingRate()
 	// 用户额度只在令牌允许时返回；IP 白名单已由 TokenAuthReadOnly 检查。
 	if token.AllowUserQuotaQuery {
 		userQuota, err := model.GetUserQuota(token.UserId, false)
-		var userUsedQuota int
+		var userUsedQuota decimal.Decimal
 		if err == nil {
 			userUsedQuota, err = model.GetUserUsedQuota(token.UserId)
 		}
@@ -287,6 +292,9 @@ func GetTokenUsage(c *gin.Context) {
 			"total_available": userQuota,
 			"total_used":      userUsedQuota,
 		}
+		// Single-track money parallels for the optional user quota block.
+		data["user_quota"].(gin.H)["total_available_money"] = userQuota.InexactFloat64()
+		data["user_quota"].(gin.H)["total_used_money"] = userUsedQuota.InexactFloat64()
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -310,15 +318,15 @@ func AddToken(c *gin.Context) {
 	}
 	params := tokenAuditParams(c)
 	params["name"] = token.Name
-	// 非无限额度时，检查额度值是否超出有效范围
+	// 非无限额度时，检查额度值是否超出有效范围（本位币）
 	if !token.UnlimitedQuota {
-		if token.RemainQuota < 0 {
+		if token.RemainQuota.IsNegative() {
 			common.ApiErrorT(c, "Quota value cannot be negative")
 			return
 		}
 		maxQuotaValue := maxTokenQuota()
-		if token.RemainQuota > maxQuotaValue {
-			common.ApiErrorT(c, "Quota value exceeds valid range, maximum is {{max}}", map[string]any{"max": logger.FormatQuota(maxQuotaValue)})
+		if token.RemainQuota.GreaterThan(maxQuotaValue) {
+			common.ApiErrorT(c, "Quota value exceeds valid range, maximum is {{max}}", map[string]any{"max": logger.FormatMoney(maxQuotaValue)})
 			return
 		}
 	}
@@ -418,13 +426,13 @@ func UpdateToken(c *gin.Context) {
 		return
 	}
 	if !token.UnlimitedQuota {
-		if token.RemainQuota < 0 {
+		if token.RemainQuota.IsNegative() {
 			common.ApiErrorT(c, "Quota value cannot be negative")
 			return
 		}
 		maxQuotaValue := maxTokenQuota()
-		if token.RemainQuota > maxQuotaValue {
-			common.ApiErrorT(c, "Quota value exceeds valid range, maximum is {{max}}", map[string]any{"max": logger.FormatQuota(maxQuotaValue)})
+		if token.RemainQuota.GreaterThan(maxQuotaValue) {
+			common.ApiErrorT(c, "Quota value exceeds valid range, maximum is {{max}}", map[string]any{"max": logger.FormatMoney(maxQuotaValue)})
 			return
 		}
 	}
@@ -440,7 +448,7 @@ func UpdateToken(c *gin.Context) {
 			common.ApiErrorT(c, "Token has expired and cannot be enabled. Please modify the expiration time or set it to never expire")
 			return
 		}
-		if cleanToken.Status == common.TokenStatusExhausted && cleanToken.RemainQuota <= 0 && !cleanToken.UnlimitedQuota {
+		if cleanToken.Status == common.TokenStatusExhausted && cleanToken.RemainQuota.LessThanOrEqual(decimal.Zero) && !cleanToken.UnlimitedQuota {
 			common.ApiErrorT(c, "Token quota is exhausted and cannot be enabled. Please modify the remaining quota or set it to unlimited")
 			return
 		}
@@ -486,7 +494,7 @@ func UpdateToken(c *gin.Context) {
 		}{
 			{"name", previous.Name != cleanToken.Name},
 			{"expired_time", previous.ExpiredTime != cleanToken.ExpiredTime},
-			{"remain_quota", previous.RemainQuota != cleanToken.RemainQuota},
+			{"remain_quota", !previous.RemainQuota.Equal(cleanToken.RemainQuota)},
 			{"unlimited_quota", previous.UnlimitedQuota != cleanToken.UnlimitedQuota},
 			{"model_limits_enabled", previous.ModelLimitsEnabled != cleanToken.ModelLimitsEnabled},
 			{"model_limits", previous.ModelLimits != cleanToken.ModelLimits},

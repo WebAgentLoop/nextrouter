@@ -21,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -192,11 +193,11 @@ export function parseTaskResult() { return {}; }
 // through the same public entry points used by the relay.
 func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 	previousConfig := config.GlobalConfig.ExportAllConfigs()
-	previousUnit, previousBatch := common.QuotaPerUnit, common.BatchUpdateEnabled
-	common.QuotaPerUnit, common.BatchUpdateEnabled = 500000, false
+	previousBatch := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = false
 	t.Cleanup(func() {
 		require.NoError(t, config.GlobalConfig.LoadFromDB(previousConfig))
-		common.QuotaPerUnit, common.BatchUpdateEnabled = previousUnit, previousBatch
+		common.BatchUpdateEnabled = previousBatch
 	})
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
@@ -251,53 +252,58 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 			cases := []struct {
 				name                  string
 				threshold, multiplier float64
-				wallet, token         int
+				wallet, token         string
 				force, unlimited      bool
-				wantHeld              int
+				wantHeld              string
 			}{
-				{"above threshold", 10, 1, 5500000, 5500000, false, false, 0},
-				{"custom threshold", 20, 1, 5500000, 5500000, false, false, 1500},
-				{"zero disables bypass", 0, 1, 5500000, 5500000, false, false, 1500},
-				{"wallet equals threshold", 10, 1, 5000000, 5500000, false, false, 1500},
-				{"token equals threshold", 10, 1, 5500000, 5000000, false, false, 1500},
-				{"fractional threshold", 10.5, 1, 5250001, 5250001, false, false, 0},
-				{"unlimited token", 10, 1, 5500000, 0, false, true, 0},
-				{"forced reservation", 10, 1, 5500000, 5500000, true, false, 1500},
-				{"half input cost", 0, 0.5, 100000, 100000, false, false, 750},
-				{"fractional multiple refunds excess", 0, 2.5, 100000, 100000, false, false, 3750},
+				// Single-track money-only: money = USD * BillingRate * GroupRatio, 8dp.
+				// Historical quota units / 500000 = money (Rate=1, Group=1).
+				{"above threshold", 10, 1, "11", "11", false, false, "0"},
+				{"custom threshold", 20, 1, "11", "11", false, false, "0.003"},
+				{"zero disables bypass", 0, 1, "11", "11", false, false, "0.003"},
+				{"wallet equals threshold", 10, 1, "10", "11", false, false, "0.003"},
+				{"token equals threshold", 10, 1, "11", "10", false, false, "0.003"},
+				{"fractional threshold", 10.5, 1, "10.500002", "10.500002", false, false, "0"},
+				{"unlimited token", 10, 1, "11", "0", false, true, "0"},
+				{"forced reservation", 10, 1, "11", "11", true, false, "0.003"},
+				{"half input cost", 0, 0.5, "0.2", "0.2", false, false, "0.0015"},
+				{"fractional multiple refunds excess", 0, 2.5, "0.2", "0.2", false, false, "0.0075"},
 			}
 			for i, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					require.NoError(t, model.UpdateOption("quota_setting.trust_quota_usd", strconv.FormatFloat(tc.threshold, 'f', -1, 64)))
 					require.NoError(t, model.UpdateOption("quota_setting.pre_consume_multiplier", strconv.FormatFloat(tc.multiplier, 'f', -1, 64)))
-					user := model.User{Username: fmt.Sprintf("policy-user-%d", i), Quota: tc.wallet, Group: "default", AffCode: fmt.Sprintf("policy-aff-%d", i)}
+					walletMoney := decimal.RequireFromString(tc.wallet)
+					tokenMoney := decimal.RequireFromString(tc.token)
+					wantHeldMoney := decimal.RequireFromString(tc.wantHeld)
+					user := model.User{Username: fmt.Sprintf("policy-user-%d", i), Quota: walletMoney, Group: "default", AffCode: fmt.Sprintf("policy-aff-%d", i)}
 					require.NoError(t, db.Create(&user).Error)
-					token := model.Token{UserId: user.Id, Key: fmt.Sprintf("policy-token-%d", i), RemainQuota: tc.token, UnlimitedQuota: tc.unlimited}
+					token := model.Token{UserId: user.Id, Key: fmt.Sprintf("policy-token-%d", i), RemainQuota: tokenMoney, UnlimitedQuota: tc.unlimited}
 					require.NoError(t, db.Create(&token).Error)
 					ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 					ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-					ctx.Set("token_quota", tc.token)
+					ctx.Set("token_quota", tokenMoney)
 					info := &relaycommon.RelayInfo{UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, TokenUnlimited: tc.unlimited, ForcePreConsume: tc.force, OriginModelName: "policy-model", UserGroup: "default", UsingGroup: "default", BillingRequestInput: &billingexpr.RequestInput{}}
 					info.UserSetting.BillingPreference = "wallet_only"
 					price, err := helper.ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{MaxTokens: 10000})
 					require.NoError(t, err)
-					require.Nil(t, service.PreConsumeBilling(ctx, price.QuotaToPreConsume, info))
-					assert.Equal(t, tc.wantHeld, info.FinalPreConsumedQuota)
+					require.Nil(t, service.PreConsumeBilling(ctx, price.MoneyToPreConsume, info))
+					assert.True(t, wantHeldMoney.Equal(info.FinalPreConsumedQuota), "held %s want %s", info.FinalPreConsumedQuota, wantHeldMoney)
 					require.NoError(t, db.First(&user, user.Id).Error)
-					assert.Equal(t, tc.wallet-tc.wantHeld, user.Quota)
+					assert.True(t, walletMoney.Sub(wantHeldMoney).Equal(user.Quota), "user quota %s want %s", user.Quota, walletMoney.Sub(wantHeldMoney))
 					if !tc.unlimited {
 						require.NoError(t, db.First(&token, token.Id).Error)
-						assert.Equal(t, tc.token-tc.wantHeld, token.RemainQuota)
+						assert.True(t, tokenMoney.Sub(wantHeldMoney).Equal(token.RemainQuota), "token remain %s want %s", token.RemainQuota, tokenMoney.Sub(wantHeldMoney))
 					}
 					_, actual, _ := service.TryTieredSettle(info, billingexpr.TokenParams{P: 1000, C: 100, Len: 1000})
-					assert.Equal(t, 2250, actual)
+					assert.True(t, decimal.RequireFromString("0.0045").Equal(actual), "actual %s", actual)
 					require.NoError(t, info.Billing.Settle(actual))
 					require.NoError(t, info.Billing.Settle(actual))
 					require.NoError(t, db.First(&user, user.Id).Error)
-					assert.Equal(t, tc.wallet-actual, user.Quota)
+					assert.True(t, walletMoney.Sub(decimal.RequireFromString("0.0045")).Equal(user.Quota), "user quota %s", user.Quota)
 					if !tc.unlimited {
 						require.NoError(t, db.First(&token, token.Id).Error)
-						assert.Equal(t, tc.token-actual, token.RemainQuota)
+						assert.True(t, tokenMoney.Sub(decimal.RequireFromString("0.0045")).Equal(token.RemainQuota), "token remain %s", token.RemainQuota)
 					}
 				})
 			}

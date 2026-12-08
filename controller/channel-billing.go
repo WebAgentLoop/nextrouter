@@ -38,6 +38,13 @@ type OpenAISubscriptionResponse struct {
 	HardLimitUSD       float64 `json:"hard_limit_usd"`
 	SystemHardLimitUSD float64 `json:"system_hard_limit_usd"`
 	AccessUntil        int64   `json:"access_until"`
+	// Base-currency parallel (new): money tracks the same quota in base
+	// units; legacy *_usd fields above are deprecated but retained.
+	SoftLimitMoney       float64 `json:"soft_limit_money,omitempty"`
+	HardLimitMoney       float64 `json:"hard_limit_money,omitempty"`
+	SystemHardLimitMoney float64 `json:"system_hard_limit_money,omitempty"`
+	BaseCurrencySymbol   string  `json:"base_currency_symbol,omitempty"`
+	BillingRate          float64 `json:"billing_rate,omitempty"`
 }
 
 type OpenAIUsageDailyCost struct {
@@ -67,6 +74,10 @@ type OpenAIUsageResponse struct {
 	Object string `json:"object"`
 	//DailyCosts []OpenAIUsageDailyCost `json:"daily_costs"`
 	TotalUsage float64 `json:"total_usage"` // unit: 0.01 dollar
+	// Base-currency parallel (new): deprecated TotalUsage kept above.
+	TotalUsageMoney    float64 `json:"total_usage_money,omitempty"`
+	BaseCurrencySymbol string  `json:"base_currency_symbol,omitempty"`
+	BillingRate        float64 `json:"billing_rate,omitempty"`
 }
 
 type OpenAISBUsageResponse struct {
@@ -524,16 +535,16 @@ func updateChannelNewAPIBalance(channel *model.Channel) (float64, error) {
 	}
 	var status struct {
 		Data struct {
-			QuotaPerUnit float64 `json:"quota_per_unit"`
+			UnitsPerUSD float64 `json:"quota_per_unit"`
 		} `json:"data"`
 	}
 	if err := common.Unmarshal(body, &status); err != nil {
 		return 0, err
 	}
-	if status.Data.QuotaPerUnit <= 0 {
+	if status.Data.UnitsPerUSD <= 0 {
 		return 0, errors.New("New API /api/status response is missing quota_per_unit")
 	}
-	balance := remaining / status.Data.QuotaPerUnit
+	balance := remaining / status.Data.UnitsPerUSD
 	channel.UpdateBalance(balance)
 	return balance, nil
 }

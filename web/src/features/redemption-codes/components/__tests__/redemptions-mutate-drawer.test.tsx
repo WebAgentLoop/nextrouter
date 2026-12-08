@@ -58,8 +58,8 @@ type RenderedDrawer = {
   result: RenderResult
 }
 type CurrencyFixture = {
-  quotaDisplayType: 'USD' | 'CNY'
-  usdExchangeRate: number
+  baseCurrencySymbol?: string
+  billingRate?: number
 }
 
 const apiClient = api as unknown as MockableApi
@@ -68,7 +68,7 @@ const originalPut = apiClient.put
 const originalConsoleLog = Reflect.get(console, 'log')
 let renderedDrawer: RenderedDrawer | null = null
 
-function redemption(id: number, quota = 500001): Redemption {
+function redemption(id: number, quota = 1): Redemption {
   return {
     id,
     user_id: 1,
@@ -111,18 +111,14 @@ function drawerTree(currentRow: Redemption, open = true) {
 async function renderDrawer(
   currentRow: Redemption,
   currency: CurrencyFixture = {
-    quotaDisplayType: 'USD',
-    usdExchangeRate: 1,
+    baseCurrencySymbol: '$',
+    billingRate: 1,
   }
 ): Promise<void> {
   useSystemConfigStore.getState().setConfig({
     currency: {
-      displayInCurrency: true,
-      quotaDisplayType: currency.quotaDisplayType,
-      quotaPerUnit: 500000,
-      usdExchangeRate: currency.usdExchangeRate,
-      customCurrencySymbol: '¤',
-      customCurrencyExchangeRate: 1,
+      baseCurrencySymbol: currency.baseCurrencySymbol ?? '$',
+      billingRate: currency.billingRate ?? 1,
     },
   })
 
@@ -144,8 +140,8 @@ function getSaveButton(): HTMLButtonElement {
 }
 
 function getControlByLabel(labelText: 'Name'): HTMLInputElement
-function getControlByLabel(labelText: 'Quota (CNY)'): HTMLInputElement
-function getControlByLabel(labelText: 'Quota (USD)'): HTMLInputElement
+function getControlByLabel(labelText: 'Quota ($)'): HTMLInputElement
+function getControlByLabel(labelText: 'Quota (¥)'): HTMLInputElement
 function getControlByLabel(labelText: string): HTMLElement {
   const label = [...document.querySelectorAll<HTMLLabelElement>('label')].find(
     (candidate) => candidate.textContent?.trim() === labelText
@@ -190,17 +186,17 @@ afterEach(() => {
 })
 
 describe('redemption drawer', () => {
-  test('shows the reported CNY quota without floating-point noise', async () => {
-    const original = redemption(1, 13888889)
+  test('shows the reported base money without floating-point noise', async () => {
+    const original = redemption(1, 200)
     apiClient.get = async () => ({ data: { success: true, data: original } })
 
     await renderDrawer(original, {
-      quotaDisplayType: 'CNY',
-      usdExchangeRate: 7.2,
+      baseCurrencySymbol: '$',
+      billingRate: 1,
     })
     await waitForLoadedForm()
 
-    expect(getControlByLabel('Quota (CNY)').value).toBe('200')
+    expect(getControlByLabel('Quota ($)').value).toBe('200')
   })
 
   test('blocks updates and reports an error when loading rejects', async () => {
@@ -254,14 +250,14 @@ describe('redemption drawer', () => {
 
     await renderDrawer(original)
     await waitForLoadedForm()
-    expect(getControlByLabel('Quota (USD)').value).toBe('1')
+    expect(getControlByLabel('Quota ($)').value).toBe('1')
 
     changeInput(getControlByLabel('Name'), 'renamed')
     submitForm()
     await waitFor(() => expect(updates).toHaveLength(1))
 
     expect(updates[0]?.name).toBe('renamed')
-    expect(updates[0]?.quota).toBe(500001)
+    expect(updates[0]?.quota).toBe(1)
   })
 
   test('recalculates quota when the quota field changes', async () => {
@@ -276,11 +272,11 @@ describe('redemption drawer', () => {
 
     await renderDrawer(original)
     await waitForLoadedForm()
-    changeInput(getControlByLabel('Quota (USD)'), '2')
+    changeInput(getControlByLabel('Quota ($)'), '2')
     submitForm()
     await waitFor(() => expect(updates).toHaveLength(1))
 
-    expect(updates[0]?.quota).toBe(1000000)
+    expect(updates[0]?.quota).toBe(2)
   })
 
   test('keeps a non-expiring code unchanged after closing an expiring code', async () => {

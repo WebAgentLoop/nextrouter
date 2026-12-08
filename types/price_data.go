@@ -36,9 +36,13 @@ type PriceData struct {
 	AudioCompletionRatio  float64
 	otherRatios           map[string]float64
 	UsePrice              bool
-	Quota                 int // 按次计费的最终额度（MJ / Task）
-	QuotaToPreConsume     int // 按量计费的预消耗额度
-	GroupRatioInfo        GroupRatioInfo
+	// Single-track ledger: base-currency money only (8dp).
+	// MoneyToPreConsume is the pre-consume estimate, MoneyAmount is the
+	// per-call amount; BillingRate is the USD -> base multiplier.
+	MoneyToPreConsume decimal.Decimal
+	MoneyAmount       decimal.Decimal
+	GroupRatioInfo    GroupRatioInfo
+	BillingRate       float64
 }
 
 func (p *PriceData) AddOtherRatio(key string, ratio float64) {
@@ -112,10 +116,19 @@ func (p *PriceData) RemoveOtherRatiosFromFloat(value float64) float64 {
 	return value
 }
 
+func (p *PriceData) RemoveOtherRatiosFromDecimal(value decimal.Decimal) decimal.Decimal {
+	for _, ratio := range p.otherRatios {
+		if isValidOtherRatio(ratio) && ratio != 1.0 {
+			value = value.Div(decimal.NewFromFloat(ratio))
+		}
+	}
+	return value
+}
+
 func isValidOtherRatio(ratio float64) bool {
 	return ratio > 0 && !math.IsInf(ratio, 1)
 }
 
 func (p *PriceData) ToSetting() string {
-	return fmt.Sprintf("ModelPrice: %f, ModelRatio: %f, CompletionRatio: %f, CacheRatio: %f, GroupRatio: %f, UsePrice: %t, CacheCreationRatio: %f, CacheCreation5mRatio: %f, CacheCreation1hRatio: %f, CacheCreation12hRatio: %f, QuotaToPreConsume: %d, ImageRatio: %f, AudioRatio: %f, AudioCompletionRatio: %f", p.ModelPrice, p.ModelRatio, p.CompletionRatio, p.CacheRatio, p.GroupRatioInfo.GroupRatio, p.UsePrice, p.CacheCreationRatio, p.CacheCreation5mRatio, p.CacheCreation1hRatio, p.CacheCreation12hRatio, p.QuotaToPreConsume, p.ImageRatio, p.AudioRatio, p.AudioCompletionRatio)
+	return fmt.Sprintf("ModelPrice: %f, ModelRatio: %f, CompletionRatio: %f, CacheRatio: %f, GroupRatio: %f, UsePrice: %t, CacheCreationRatio: %f, CacheCreation5mRatio: %f, CacheCreation1hRatio: %f, CacheCreation12hRatio: %f, MoneyToPreConsume: %s, ImageRatio: %f, AudioRatio: %f, AudioCompletionRatio: %f", p.ModelPrice, p.ModelRatio, p.CompletionRatio, p.CacheRatio, p.GroupRatioInfo.GroupRatio, p.UsePrice, p.CacheCreationRatio, p.CacheCreation5mRatio, p.CacheCreation1hRatio, p.CacheCreation12hRatio, p.MoneyToPreConsume.StringFixed(8), p.ImageRatio, p.AudioRatio, p.AudioCompletionRatio)
 }

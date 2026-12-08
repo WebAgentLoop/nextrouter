@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -456,9 +457,9 @@ func (r *Realtime) isClosed() bool {
 // ServerEvent passes one upstream event to the client: the text of each
 // response through its reply check, and the events of each response to its
 // report, which runs at response.done. eventType is the type the session
-// already read; usage and quota are what a response.done was billed, nil
-// and 0 for any other event. Audio deltas are never read.
-func (r *Realtime) ServerEvent(eventType string, message []byte, usage *dto.RealtimeUsage, quota int) {
+// already read; usage and money are what a response.done was billed, nil
+// and Zero for any other event. Audio deltas are never read.
+func (r *Realtime) ServerEvent(eventType string, message []byte, usage *dto.RealtimeUsage, money decimal.Decimal) {
 	if len(r.reply) == 0 && len(r.reports) == 0 || r.isClosed() {
 		r.toClient(message)
 		return
@@ -486,7 +487,7 @@ func (r *Realtime) ServerEvent(eventType string, message []byte, usage *dto.Real
 		return
 	case eventType == "response.done":
 		if response := r.responseOf(message); response != nil {
-			r.done(response, message, usage, quota)
+			r.done(response, message, usage, money)
 			return
 		}
 	case strings.HasPrefix(eventType, "response."):
@@ -587,7 +588,7 @@ func (r *Realtime) event(response *realtimeResponse, eventType string, message [
 
 // done ends a response at its response.done: the check reads the rest of
 // its text, and the report gets the response.
-func (r *Realtime) done(response *realtimeResponse, message []byte, usage *dto.RealtimeUsage, quota int) {
+func (r *Realtime) done(response *realtimeResponse, message []byte, usage *dto.RealtimeUsage, money decimal.Decimal) {
 	w := response.writer
 	switch {
 	case w != nil && w.stopped:
@@ -610,7 +611,7 @@ func (r *Realtime) done(response *realtimeResponse, message []byte, usage *dto.R
 	if w != nil {
 		r.add(auditSteps(Outcome{Steps: w.check.steps()}), w.check.record())
 	}
-	r.report(response, usage, quota)
+	r.report(response, usage, money)
 }
 
 // stop ends a response an instance stopped: the client gets an error event
@@ -646,8 +647,8 @@ func (w *replyWriter) released(message []byte) []byte {
 }
 
 // report queues the report of a finished response: the events the client
-// got, its usage, its quota and the entries since the last report.
-func (r *Realtime) report(response *realtimeResponse, usage *dto.RealtimeUsage, quota int) {
+// got, its usage, its money and the entries since the last report.
+func (r *Realtime) report(response *realtimeResponse, usage *dto.RealtimeUsage, money decimal.Decimal) {
 	if response.capture == nil {
 		return
 	}
@@ -671,7 +672,7 @@ func (r *Realtime) report(response *realtimeResponse, usage *dto.RealtimeUsage, 
 			DurationMs:     time.Since(response.started).Milliseconds(),
 			RequestPlugins: pending,
 			Response:       &reportResponse{Status: 200, Stream: true, Bytes: written, Truncated: written > int64(len(kept))},
-			Cost:           reportCost{Quota: quota, USD: float64(quota) / common.QuotaPerUnit},
+			Cost:           reportCost{Money: money, USD: moneyToUSD(money)},
 		},
 	}
 	job.record.User = reportUser{ID: r.call.User.ID, Username: r.call.User.Username}

@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -309,7 +308,7 @@ func taskUsageSmokeVectors(schema map[string]jsplugin.UsageFieldSchema) []map[st
 			limit = dto.MaxImageN
 		}
 		if field.Unit == "token" || field.Unit == "credit" {
-			limit = common.MaxQuota
+			limit = math.MaxInt32
 		}
 		dimensions = append(dimensions, usageSmokeDimension{
 			name:   name,

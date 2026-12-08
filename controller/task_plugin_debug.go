@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // taskPluginSubmitDiagnostics keeps plugin-only lifecycle logging out of the
@@ -97,12 +98,12 @@ func (d taskPluginSubmitDiagnostics) attemptSucceeded(attempt int, result *relay
 	}
 	logger.LogDebug(
 		d.context,
-		"task_plugin subsystem=submit event=attempt_succeeded generation=%d plugin=%q attempt=%d platform=%q quota=%d task_data_bytes=%d client_response=%t immediate=%t",
+		"task_plugin subsystem=submit event=attempt_succeeded generation=%d plugin=%q attempt=%d platform=%q money=%s task_data_bytes=%d client_response=%t immediate=%t",
 		d.generation,
 		d.pluginKey,
 		attempt,
 		result.Platform,
-		result.Quota,
+		result.Money.StringFixed(8),
 		len(result.TaskData),
 		result.ClientResponse != nil,
 		result.Immediate != nil,
@@ -154,17 +155,17 @@ func (d taskPluginSubmitDiagnostics) failed(stage, reason string, taskErr *dto.T
 	)
 }
 
-func (d taskPluginSubmitDiagnostics) reserve(event string, quota int) {
+func (d taskPluginSubmitDiagnostics) reserve(event string, money decimal.Decimal) {
 	if d.pluginKey == "" {
 		return
 	}
 	logger.LogDebug(
 		d.context,
-		"task_plugin subsystem=submit event=%s generation=%d plugin=%q quota=%d",
+		"task_plugin subsystem=submit event=%s generation=%d plugin=%q money=%s",
 		event,
 		d.generation,
 		d.pluginKey,
-		quota,
+		money.StringFixed(8),
 	)
 }
 
@@ -198,31 +199,31 @@ func (d taskPluginSubmitDiagnostics) durable(task *model.Task) {
 	)
 }
 
-func (d taskPluginSubmitDiagnostics) settleStart(task *model.Task, quota int) {
+func (d taskPluginSubmitDiagnostics) settleStart(task *model.Task, money decimal.Decimal) {
 	if d.pluginKey == "" || task == nil {
 		return
 	}
 	logger.LogDebug(
 		d.context,
-		"task_plugin subsystem=submit event=settle_start generation=%d plugin=%q public_task_id=%q quota=%d durable=true",
+		"task_plugin subsystem=submit event=settle_start generation=%d plugin=%q public_task_id=%q money=%s durable=true",
 		d.generation,
 		d.pluginKey,
 		task.TaskID,
-		quota,
+		money.StringFixed(8),
 	)
 }
 
-func (d taskPluginSubmitDiagnostics) complete(task *model.Task, quota int) {
+func (d taskPluginSubmitDiagnostics) complete(task *model.Task, money decimal.Decimal) {
 	if d.pluginKey == "" || task == nil {
 		return
 	}
 	logger.LogDebug(
 		d.context,
-		"task_plugin subsystem=submit event=complete generation=%d plugin=%q public_task_id=%q quota=%d durable=true",
+		"task_plugin subsystem=submit event=complete generation=%d plugin=%q public_task_id=%q money=%s durable=true",
 		d.generation,
 		d.pluginKey,
 		task.TaskID,
-		quota,
+		money.StringFixed(8),
 	)
 }
 

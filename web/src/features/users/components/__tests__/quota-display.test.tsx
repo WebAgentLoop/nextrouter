@@ -138,7 +138,7 @@ afterEach(() => {
 it('shows balance above secondary usage text and opens quota details on click', async () => {
   render(
     <I18nextProvider i18n={i18n}>
-      <QuotaTable remaining={1900} used={1100} />
+      <QuotaTable remaining={0.0038} used={0.0022} />
     </I18nextProvider>
   )
   expect(
@@ -176,7 +176,7 @@ it('shows balance above secondary usage text and opens quota details on click', 
   expect(trigger).toHaveFocus()
 })
 
-it.each([0, 500000])(
+it.each([0, 1])(
   'shows usage for a zero balance only when used quota is nonzero (used=%s)',
   async (used) => {
     render(
@@ -205,7 +205,7 @@ it.each([0, 500000])(
 it('preserves negative balances in details opened with the keyboard', async () => {
   render(
     <I18nextProvider i18n={i18n}>
-      <QuotaTable remaining={-500000} used={1000000} />
+      <QuotaTable remaining={-1} used={2} />
     </I18nextProvider>
   )
   expect(screen.getByText('-1')).toHaveClass('text-destructive')
@@ -221,14 +221,13 @@ it('shows the custom symbol only in the column header', () => {
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
-      quotaDisplayType: 'CUSTOM',
-      customCurrencySymbol: '🐱',
-      customCurrencyExchangeRate: 1,
+      baseCurrencySymbol: '🐱',
+      billingRate: 1,
     },
   })
   render(
     <I18nextProvider i18n={i18n}>
-      <QuotaTable remaining={1900} used={1100} />
+      <QuotaTable remaining={0.0038} used={0.0022} />
     </I18nextProvider>
   )
   expect(
@@ -268,14 +267,14 @@ async function renderUsersList(emptyInvitation = false) {
             display_name: 'A display name',
             role: 1,
             status: 1,
-            quota: 1900,
-            used_quota: 1100,
+            quota: 0.0038,
+            used_quota: 0.0022,
             request_count: 0,
             created_at: Math.floor(Date.now() / 1000) - 86400,
             last_login_at: Math.floor(Date.now() / 1000) - 20,
             group: 'default',
             aff_count: emptyInvitation ? 0 : 2,
-            aff_history_quota: emptyInvitation ? 0 : 500000,
+            aff_history_quota: emptyInvitation ? 0 : 1,
             inviter_id: emptyInvitation ? 0 : 42,
           },
         ],
@@ -398,15 +397,15 @@ it('combines creation and last login into one column with full dates visible dir
 it('updates the header unit and converted amounts together when currency settings change', () => {
   render(
     <I18nextProvider i18n={i18n}>
-      <QuotaTable remaining={500000} used={1000000} />
+      <QuotaTable remaining={7} used={14} />
     </I18nextProvider>
   )
   act(() =>
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
-        quotaDisplayType: 'CNY',
-        usdExchangeRate: 7,
+        baseCurrencySymbol: '¥',
+        billingRate: 1,
       },
     })
   )
@@ -424,9 +423,9 @@ it('updates the header unit and converted amounts together when currency setting
   }
 })
 
-it('labels raw quota mode as tokens without introducing a currency symbol', () => {
+it('labels base money without introducing a legacy token label', () => {
   useSystemConfigStore.getState().setConfig({
-    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'TOKENS' },
+    currency: { ...DEFAULT_CURRENCY_CONFIG, baseCurrencySymbol: '$' },
   })
   render(
     <I18nextProvider i18n={i18n}>
@@ -434,7 +433,7 @@ it('labels raw quota mode as tokens without introducing a currency symbol', () =
     </I18nextProvider>
   )
   expect(
-    screen.getByRole('columnheader', { name: 'Available Balance (Tokens)' })
+    screen.getByRole('columnheader', { name: 'Available Balance ($)' })
   ).toBeInTheDocument()
   expect(
     within(screen.getAllByRole('cell')[0]).getByText('100')

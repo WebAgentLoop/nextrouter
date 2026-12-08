@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/thanhpk/randstr"
 	waffo "github.com/waffo-com/waffo-go"
 	"github.com/waffo-com/waffo-go/config"
@@ -83,14 +84,12 @@ func formatWaffoAmount(amount float64, currency string) string {
 	return fmt.Sprintf("%.2f", amount)
 }
 
-// getWaffoPayMoney converts the user-facing amount to USD for Waffo payment.
-// Waffo only accepts USD, so this function handles the conversion from different
-// display types (USD/CNY/TOKENS) to the actual USD amount to charge.
+// getWaffoPayMoney converts the user-facing amount to base money for Waffo payment.
+// Base-currency direct pricing: pay = display * WaffoUnitPrice * topupGroupRatio * discount (8dp).
+// Waffo only accepts USD, single-track ledger, no quota-unit bridge.
 func getWaffoPayMoney(amount float64, group string) float64 {
+	// Base-currency direct pricing: pay = display * unit price * ratio * discount (8dp).
 	originalAmount := amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		amount = amount / common.QuotaPerUnit
-	}
 	topupGroupRatio := common.GetTopupGroupRatio(group)
 	if topupGroupRatio == 0 {
 		topupGroupRatio = 1
@@ -101,7 +100,16 @@ func getWaffoPayMoney(amount float64, group string) float64 {
 			discount = ds
 		}
 	}
-	return amount * setting.WaffoUnitPrice * topupGroupRatio * discount
+	payMoney, moneyClamp := common.MoneyFromDecimalChecked(
+		decimal.NewFromFloat(amount).
+			Mul(decimal.NewFromFloat(setting.WaffoUnitPrice)).
+			Mul(decimal.NewFromFloat(topupGroupRatio)).
+			Mul(decimal.NewFromFloat(discount)),
+	)
+	if moneyClamp != nil {
+		common.SysError(moneyClamp.Error())
+	}
+	return payMoney.InexactFloat64()
 }
 
 type WaffoPayRequest struct {
@@ -214,17 +222,15 @@ func RequestWaffoPay(c *gin.Context) {
 	merchantOrderId := fmt.Sprintf("WAFFO-%d-%d-%s", id, time.Now().UnixMilli(), randstr.String(6))
 	paymentRequestId := merchantOrderId
 
-	// Token 模式下归一化 Amount（存等价美元/CNY 数量，避免 RechargeWaffo 双重放大）
+	// Token 模式下归一化 Amount（存等价美元数量）
+	// Single-track: Amount is display USD.
 	amount := req.Amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		amount = max(int64(float64(req.Amount)/common.QuotaPerUnit), 1)
-	}
 
 	// 创建本地订单
 	topUp := &model.TopUp{
 		UserId:          id,
-		Amount:          amount,
-		Money:           payMoney,
+		Amount:          decimal.NewFromInt(amount),
+		Money:           decimal.NewFromFloat(payMoney),
 		TradeNo:         merchantOrderId,
 		PaymentMethod:   model.PaymentMethodWaffo,
 		PaymentProvider: model.PaymentProviderWaffo,

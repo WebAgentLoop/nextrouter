@@ -280,12 +280,12 @@ export type BillingSettings = {
   'quota_setting.enable_free_model_pre_consume': boolean
   'quota_setting.trust_quota_usd': number
   'quota_setting.pre_consume_multiplier': number
-  QuotaPerUnit: number
   USDExchangeRate: number
   'general_setting.quota_display_type': string
   'general_setting.custom_currency_symbol': string
   'general_setting.custom_currency_exchange_rate': number
-  DisplayInCurrencyEnabled: boolean
+  'general_setting.base_currency_symbol': string
+  'general_setting.billing_rate': number
   DisplayTokenStatEnabled: boolean
   ModelPrice: string
   ModelRatio: string

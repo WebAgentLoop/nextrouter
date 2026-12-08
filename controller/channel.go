@@ -27,6 +27,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -1853,7 +1854,7 @@ func CopyChannel(c *gin.Context) {
 	clone.ResponseTime = 0
 	if resetBalance {
 		clone.Balance = 0
-		clone.UsedQuota = 0
+		clone.UsedQuota = decimal.Zero
 	}
 	service.DropPluginCredentials(&clone)
 

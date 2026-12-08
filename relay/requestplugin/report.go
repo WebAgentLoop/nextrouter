@@ -22,9 +22,11 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/tidwall/gjson"
 )
 
@@ -166,8 +168,8 @@ type reportEvent struct {
 }
 
 type reportCost struct {
-	Quota int     `json:"quota"`
-	USD   float64 `json:"usd"`
+	Money decimal.Decimal `json:"money"`
+	USD   float64         `json:"usd"`
 }
 
 type reportError struct {
@@ -312,9 +314,9 @@ func Report(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInf
 			}
 		}
 		job.record.Usage = usage
-		job.record.Cost.Quota = params.Quota
+		job.record.Cost.Money = params.Quota
 	}
-	job.record.Cost.USD = float64(job.record.Cost.Quota) / common.QuotaPerUnit
+	job.record.Cost.USD = moneyToUSD(job.record.Cost.Money)
 	if apiErr != nil {
 		job.record.Error = newReportError(format, apiErr, common.UpstreamAddresses(c))
 	}
@@ -332,6 +334,17 @@ func newReportError(format types.RelayFormat, apiErr *types.NewAPIError, upstrea
 		reported.Code, reported.Type, reported.Message = openAIErr.Code, openAIErr.Type, openAIErr.Message
 	}
 	return reported
+}
+
+// moneyToUSD converts base money to USD for plugin reports.
+// Single-track ledger: USD = money / BillingRate (fail-open 1).
+func moneyToUSD(m decimal.Decimal) float64 {
+	rate := operation_setting.GetBillingRate()
+	if rate <= 0 {
+		rate = 1
+	}
+	f, _ := m.Div(decimal.NewFromFloat(rate)).Float64()
+	return f
 }
 
 // run builds the record and calls each instance's report hook in plan order.

@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -257,8 +258,8 @@ func TestSettleTestQuotaUsesTieredBilling(t *testing.T) {
 			ExprString:    `param("stream") == true ? tier("stream", p * 3) : tier("base", p * 2)`,
 			ExprHash:      billingexpr.ExprHashString(`param("stream") == true ? tier("stream", p * 3) : tier("base", p * 2)`),
 			GroupRatio:    1,
+			BillingRate:   1,
 			EstimatedTier: "stream",
-			QuotaPerUnit:  common.QuotaPerUnit,
 			ExprVersion:   1,
 		},
 		BillingRequestInput: &billingexpr.RequestInput{
@@ -273,7 +274,7 @@ func TestSettleTestQuotaUsesTieredBilling(t *testing.T) {
 		PromptTokens: 1000,
 	})
 
-	require.Equal(t, 1500, quota)
+	require.True(t, decimal.RequireFromString("0.003").Equal(quota), "quota = %s", quota)
 	require.NotNil(t, result)
 	require.Equal(t, "stream", result.MatchedTier)
 }

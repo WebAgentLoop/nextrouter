@@ -82,25 +82,33 @@ const BILLING_SECTIONS = [
   {
     id: 'currency',
     titleKey: 'Currency & Display',
-    build: (settings: BillingSettings) => (
-      <PricingSection
-        defaultValues={{
-          QuotaPerUnit: settings.QuotaPerUnit,
-          USDExchangeRate: settings.USDExchangeRate,
-          DisplayInCurrencyEnabled: settings.DisplayInCurrencyEnabled,
-          DisplayTokenStatEnabled: settings.DisplayTokenStatEnabled,
-          general_setting: {
-            quota_display_type: parseCurrencyDisplayType(
-              settings['general_setting.quota_display_type']
-            ),
-            custom_currency_symbol:
-              settings['general_setting.custom_currency_symbol'] ?? '¤',
-            custom_currency_exchange_rate:
-              settings['general_setting.custom_currency_exchange_rate'] ?? 1,
-          },
-        }}
-      />
-    ),
+    build: (settings: BillingSettings) => {
+      const parsedDisplay = parseCurrencyDisplayType(
+        settings['general_setting.quota_display_type']
+      )
+      // Phase 4a retires TOKENS display; legacy configs fall back to USD
+      // (base money direct) while the stored value stays untouched.
+      const displayType =
+        parsedDisplay === 'TOKENS' ? 'USD' : parsedDisplay
+      return (
+        <PricingSection
+          defaultValues={{
+            USDExchangeRate: settings.USDExchangeRate,
+            DisplayTokenStatEnabled: settings.DisplayTokenStatEnabled,
+            general_setting: {
+              quota_display_type: displayType as 'USD' | 'CNY' | 'CUSTOM',
+              custom_currency_symbol:
+                settings['general_setting.custom_currency_symbol'] ?? '¤',
+              custom_currency_exchange_rate:
+                settings['general_setting.custom_currency_exchange_rate'] ?? 1,
+              base_currency_symbol:
+                settings['general_setting.base_currency_symbol'] ?? '$',
+              billing_rate: settings['general_setting.billing_rate'] ?? 1,
+            },
+          }}
+        />
+      )
+    },
   },
   {
     id: 'model-pricing',

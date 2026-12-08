@@ -20,14 +20,14 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, test } from 'vitest'
 
 import {
+  formatCurrencyFromUSD,
+  formatMoneyDirect,
   formatPaymentAmount,
-  formatTopupCredit,
-  topupAmountToUSD,
+  formatQuotaWithCurrency,
 } from './currency'
 import { useSystemConfigStore } from '../stores/system-config-store'
 
 function setCurrencyConfig(
-  displayType: 'USD' | 'CNY' | 'TOKENS' | 'CUSTOM',
   overrides: Record<string, number | string> = {}
 ): void {
   useSystemConfigStore.setState({
@@ -35,12 +35,8 @@ function setCurrencyConfig(
       systemName: 'Test',
       logo: '',
       currency: {
-        displayInCurrency: true,
-        quotaDisplayType: displayType,
-        quotaPerUnit: 500000,
-        usdExchangeRate: 7,
-        customCurrencySymbol: '\u00A4',
-        customCurrencyExchangeRate: 7,
+        baseCurrencySymbol: '$',
+        billingRate: 1,
         ...overrides,
       },
     },
@@ -48,51 +44,57 @@ function setCurrencyConfig(
 }
 
 afterEach(() => {
-  setCurrencyConfig('USD', {
-    usdExchangeRate: 1,
-    customCurrencyExchangeRate: 1,
+  setCurrencyConfig({
+    baseCurrencySymbol: '$',
+    billingRate: 1,
   })
 })
 
-describe('topupAmountToUSD', () => {
-  test('returns amount unchanged for USD', () => {
-    setCurrencyConfig('USD')
-    assert.equal(topupAmountToUSD(10), 10)
+describe('formatMoneyDirect', () => {
+  test('trims to 8dp with symbol prefix', () => {
+    setCurrencyConfig({ baseCurrencySymbol: '$', billingRate: 1 })
+    assert.equal(formatMoneyDirect(10, '$'), '$10')
+    assert.equal(formatMoneyDirect(10.1, '$'), '$10.1')
+    assert.equal(formatMoneyDirect(10.123456789, '$'), '$10.12345679')
+    assert.equal(formatMoneyDirect(0, '$'), '$0')
   })
 
-  test('returns amount unchanged for CUSTOM', () => {
-    setCurrencyConfig('CUSTOM')
-    assert.equal(topupAmountToUSD(10), 10)
+  test('uses configured base symbol by default', () => {
+    setCurrencyConfig({ baseCurrencySymbol: '¥', billingRate: 1 })
+    assert.ok(formatMoneyDirect(5).includes('¥'))
   })
 
-  test('divides by quotaPerUnit for TOKENS', () => {
-    setCurrencyConfig('TOKENS', { quotaPerUnit: 500000 })
-    assert.equal(topupAmountToUSD(500000), 1)
-    assert.equal(topupAmountToUSD(5000000), 10)
+  test('returns dash for null/NaN', () => {
+    assert.equal(formatMoneyDirect(null), '-')
+    assert.equal(formatMoneyDirect(Number.NaN), '-')
   })
 })
 
-describe('formatTopupCredit', () => {
-  test('TOKENS: shows token count, not double-multiplied', () => {
-    setCurrencyConfig('TOKENS', { quotaPerUnit: 500000 })
-    // Regression: formatCurrencyFromUSD(500000) would produce 250 billion.
-    const result = formatTopupCredit(500000, { abbreviate: false })
-    assert.equal(result, '500000')
-    assert.ok(!result.includes('250000000'))
-  })
-
-  test('CUSTOM: shows display-currency value', () => {
-    setCurrencyConfig('CUSTOM', {
-      customCurrencySymbol: '\u20AC',
-      customCurrencyExchangeRate: 7,
+describe('formatCurrencyFromUSD', () => {
+  test('base direct: amount * billingRate with base symbol', () => {
+    setCurrencyConfig({
+      baseCurrencySymbol: '€',
+      billingRate: 7,
     })
-    const result = formatTopupCredit(10)
+    const result = formatCurrencyFromUSD(10)
     assert.ok(result.includes('70'))
-    assert.ok(result.includes('\u20AC'))
+    assert.ok(result.includes('€'))
   })
 
   test('returns dash for null', () => {
-    assert.equal(formatTopupCredit(null), '-')
+    assert.equal(formatCurrencyFromUSD(null), '-')
+  })
+})
+
+describe('formatQuotaWithCurrency', () => {
+  test('prefers money over quota', () => {
+    setCurrencyConfig({ baseCurrencySymbol: '$', billingRate: 1 })
+    assert.equal(formatQuotaWithCurrency(999, undefined, 10), '$10')
+  })
+
+  test('treats quota as base money directly', () => {
+    setCurrencyConfig({ baseCurrencySymbol: '$', billingRate: 1 })
+    assert.equal(formatQuotaWithCurrency(10), '$10')
   })
 })
 

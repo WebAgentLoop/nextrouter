@@ -23,27 +23,32 @@ import (
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 type imageReservation struct {
-	held, limit int
+	held, limit decimal.Decimal
 }
 
-func (s *imageReservation) Reserve(quota int) error {
-	if quota > s.limit {
+func (s *imageReservation) Reserve(targetMoney decimal.Decimal) error {
+	if targetMoney.GreaterThan(s.limit) {
 		return errors.New("insufficient image quota")
 	}
-	s.held = max(s.held, quota)
+	if targetMoney.GreaterThan(s.held) {
+		s.held = targetMoney
+	}
 	return nil
 }
-func (s *imageReservation) GetPreConsumedQuota() int { return s.held }
-func (*imageReservation) Settle(int) error           { return nil }
-func (*imageReservation) Refund(*gin.Context)        {}
-func (*imageReservation) NeedsRefund() bool          { return false }
+func (s *imageReservation) GetPreConsumedQuota() decimal.Decimal { return s.held }
+func (*imageReservation) Settle(decimal.Decimal) error           { return nil }
+func (*imageReservation) Refund(*gin.Context)                    {}
+func (*imageReservation) NeedsRefund() bool                      { return false }
 
-func (s *imageReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+func (s *imageReservation) ReserveBeforeSubmit(targetMoney decimal.Decimal) error {
+	return s.Reserve(targetMoney)
+}
 
 func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 	service.InitHttpClient()
@@ -127,7 +132,7 @@ func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 				require.NoError(t, err)
 				c.Set(common.KeyBodyStorage, storage)
 			}
-			reservation := &imageReservation{held: 20000, limit: 500000}
+			reservation := &imageReservation{held: decimal.RequireFromString("0.04"), limit: decimal.RequireFromString("1")}
 			if tc.insufficient {
 				reservation.limit = reservation.held
 			}
@@ -137,12 +142,12 @@ func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 			}
 			if tc.tiered {
 				expr := `tier("image", fixed(0.04)) * image_count`
-				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), GroupRatio: 1, QuotaPerUnit: common.QuotaPerUnit, EstimatedImageCount: common.GetPointer(1)}
+				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), GroupRatio: 1, BillingRate: 1, EstimatedImageCount: common.GetPointer(1), EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.04"), EstimatedMoneyAfterGroup: decimal.RequireFromString("0.04")}
 				info.BillingRequestInput = &billingexpr.RequestInput{Body: []byte(tc.body), ImageCount: common.GetPointer(1)}
 				info.PriceData.UsePrice = false
 			}
 			if tc.retryReset {
-				reservation.held = 80000
+				reservation.held = decimal.RequireFromString("0.16")
 				info.PriceData.AddOtherRatio("n", 4)
 				info.BillingImageCount = common.GetPointer(3)
 			}
@@ -164,8 +169,10 @@ func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 			default:
 				assert.Equal(t, int64(tc.count), ojson.GetBytes(body, member).Int())
 			}
-			assert.Equal(t, tc.count*20000, info.PriceData.QuotaToPreConsume)
-			assert.GreaterOrEqual(t, reservation.held, info.PriceData.QuotaToPreConsume)
+			wantMoney := decimal.NewFromFloat(0.04).Mul(decimal.NewFromInt(int64(tc.count)))
+			wantMoney = common.MoneyFromDecimal(wantMoney)
+			require.True(t, wantMoney.Equal(info.PriceData.MoneyToPreConsume), "money = %s want %s", info.PriceData.MoneyToPreConsume, wantMoney)
+			assert.True(t, reservation.held.GreaterThanOrEqual(info.PriceData.MoneyToPreConsume), "held %s money %s", reservation.held, info.PriceData.MoneyToPreConsume)
 			assert.Nil(t, info.BillingImageCount)
 			if tc.tiered {
 				assert.Equal(t, tc.body, string(info.BillingRequestInput.Body))
@@ -355,7 +362,7 @@ func TestImageHelperKeepsAdaptorClassifiedConvertError(t *testing.T) {
 	request, err := helper.GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
 	require.NoError(t, err)
 	info := &relaycommon.RelayInfo{Request: request, OriginModelName: "wanx-style-repaint-v1", RelayMode: relayconstant.RelayModeImagesGenerations,
-		RequestURLPath: c.Request.URL.Path, Billing: &imageReservation{limit: 500000},
+		RequestURLPath: c.Request.URL.Path, Billing: &imageReservation{held: decimal.Zero, limit: decimal.RequireFromString("1")},
 		PriceData: hosttypes.PriceData{UsePrice: true, ModelPrice: 0.04, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
 	}
 
@@ -407,7 +414,7 @@ func TestImageHelperLocalFailuresAreRequestErrors(t *testing.T) {
 			request, err := helper.GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
 			require.NoError(t, err)
 			info := &relaycommon.RelayInfo{Request: request, OriginModelName: "gpt-image-2", RelayMode: relayconstant.RelayModeImagesGenerations,
-				RequestURLPath: c.Request.URL.Path, Billing: &imageReservation{limit: 500000},
+				RequestURLPath: c.Request.URL.Path, Billing: &imageReservation{held: decimal.Zero, limit: decimal.RequireFromString("1")},
 				PriceData: hosttypes.PriceData{UsePrice: true, ModelPrice: 0.04, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
 			}
 

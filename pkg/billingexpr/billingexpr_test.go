@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,30 +62,33 @@ func TestFixedPriceRejectsInvalidLeavesIncludingUnselectedBranches(t *testing.T)
 	}
 }
 
-func TestFixedPriceQuotaBoundariesAndUnsupportedTaskSnapshots(t *testing.T) {
+func TestFixedPriceMoneyBoundariesAndUnsupportedTaskSnapshots(t *testing.T) {
 	for _, tc := range []struct {
 		name, expression string
 		group            float64
-		want             int
+		wantMoney        string
 		clamped          bool
 	}{
-		{"normal group", `tier("request", fixed(0.01))`, 1.5, 7500, false},
-		{"free group", `tier("request", fixed(0.01))`, 0, 0, false},
-		{"explicit free price", `tier("free", fixed(0))`, 1, 0, false},
-		{"oversized price saturates instead of crediting", `tier("huge", fixed(1e20))`, 1, math.MaxInt32, true},
+		{"normal group", `tier("request", fixed(0.01))`, 1.5, "0.015", false},
+		{"free group", `tier("request", fixed(0.01))`, 0, "0", false},
+		{"explicit free price", `tier("free", fixed(0))`, 1, "0", false},
+		{"oversized price saturates instead of crediting", `tier("huge", fixed(1e20))`, 1, "999999999.99999999", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			snap := &billingexpr.BillingSnapshot{ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), GroupRatio: tc.group, QuotaPerUnit: 500000}
+			snap := &billingexpr.BillingSnapshot{ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), GroupRatio: tc.group, BillingRate: 1}
 			result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{})
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, result.ActualQuotaAfterGroup)
+			want := decimal.RequireFromString(tc.wantMoney)
+			assert.True(t, want.Equal(result.ActualMoneyAfterGroup), "money = %s, want %s", result.ActualMoneyAfterGroup, want)
 			assert.Equal(t, billingexpr.BillingUnitRequest, result.BillingUnit)
-			assert.Equal(t, tc.clamped, result.Clamp != nil)
-			_, err = billingexpr.QuotaRoundStrict(result.ActualQuotaBeforeGroup * tc.group)
+			assert.Equal(t, tc.clamped, result.MoneyClamp != nil)
 			if tc.clamped {
+				require.NotNil(t, result.MoneyClamp)
+				assert.Equal(t, common.MoneyClampOverflow, result.MoneyClamp.Kind)
+				_, err := common.MoneyFromDecimalStrict(decimal.NewFromFloat(1e20))
 				require.Error(t, err)
 			} else {
-				require.NoError(t, err)
+				require.Nil(t, result.MoneyClamp)
 			}
 			snap.TaskUsageBilling = true
 			_, err = billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{})
@@ -419,31 +423,36 @@ func TestZeroTokens(t *testing.T) {
 // Rounding
 // ---------------------------------------------------------------------------
 
-func TestQuotaRound(t *testing.T) {
-	tests := []struct {
-		in   float64
-		want int
+func TestMoneyRound(t *testing.T) {
+	// Single-track: money = USD * BillingRate * GroupRatio (8dp, half-away-from-zero).
+	for _, tc := range []struct {
+		name      string
+		input     string
+		wantMoney string
 	}{
-		{0, 0},
-		{0.4, 0},
-		{0.5, 1},
-		{0.6, 1},
-		{1.5, 2},
-		{-0.5, -1},
-		{-0.6, -1},
-		{999.4999, 999},
-		{999.5, 1000},
-		{1e9 + 0.5, 1e9 + 1},
-		// Oversized expression results saturate at the single-request limit (delegated to
-		// common.QuotaRound); full saturation coverage lives in common.
-		{3.6893488147419103e19, common.MaxQuota},
+		{"zero", "0", "0"},
+		{"trims extra digits", "1.123456784", "1.12345678"},
+		{"half away up", "1.123456785", "1.12345679"},
+		{"rounds up", "1.123456786", "1.12345679"},
+		{"keeps short scale", "1.5", "1.5"},
+		{"tiny rounds down", "0.000000004", "0"},
+		{"tiny half up", "0.000000005", "0.00000001"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := common.MoneyFromDecimal(decimal.RequireFromString(tc.input))
+			want := decimal.RequireFromString(tc.wantMoney)
+			assert.True(t, want.Equal(got), "input %s: got %s, want %s", tc.input, got, want)
+			_, moneyClamp := common.MoneyFromDecimalChecked(decimal.RequireFromString(tc.input))
+			require.Nil(t, moneyClamp)
+		})
 	}
-	for _, tt := range tests {
-		got := billingexpr.QuotaRound(tt.in)
-		if got != tt.want {
-			t.Errorf("QuotaRound(%f) = %d, want %d", tt.in, got, tt.want)
-		}
-	}
+	// Saturation uses the ledger bound via Money*Checked/Strict.
+	over, clamp := common.MoneyFromDecimalChecked(decimal.NewFromInt(2000).Mul(decimal.NewFromFloat(1.8446744073686647e19)))
+	require.NotNil(t, clamp)
+	assert.True(t, common.MaxMoney.Equal(over))
+	assert.Equal(t, common.MoneyClampOverflow, clamp.Kind)
+	_, err := common.MoneyFromDecimalStrict(decimal.NewFromInt(2000).Mul(decimal.NewFromFloat(1.8446744073686647e19)))
+	require.Error(t, err)
 }
 
 // ---------------------------------------------------------------------------
@@ -451,17 +460,18 @@ func TestQuotaRound(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestComputeTieredQuota_Basic(t *testing.T) {
+	// Single-track: money = USD * BillingRate * GroupRatio (8dp).
 	snap := &billingexpr.BillingSnapshot{
 		BillingMode:               "tiered_expr",
 		ExprString:                claudeExpr,
 		ExprHash:                  billingexpr.ExprHashString(claudeExpr),
 		GroupRatio:                1.0,
+		BillingRate:               1,
 		EstimatedPromptTokens:     100000,
 		EstimatedCompletionTokens: 5000,
-		EstimatedQuotaBeforeGroup: (100000*1.5 + 5000*7.5) / 1_000_000 * 500_000,
-		EstimatedQuotaAfterGroup:  billingexpr.QuotaRound((100000*1.5 + 5000*7.5) / 1_000_000 * 500_000),
+		EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.1875"),
+		EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.1875"),
 		EstimatedTier:             "standard",
-		QuotaPerUnit:              500_000,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 300000, C: 10000})
@@ -469,9 +479,9 @@ func TestComputeTieredQuota_Basic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantBefore := (300000*3.0 + 10000*11.25) / 1_000_000 * 500_000
-	if math.Abs(result.ActualQuotaBeforeGroup-wantBefore) > 1e-6 {
-		t.Errorf("before group: got %f, want %f", result.ActualQuotaBeforeGroup, wantBefore)
+	wantBefore := decimal.RequireFromString("1.0125")
+	if !wantBefore.Equal(result.ActualMoneyBeforeGroup) {
+		t.Errorf("before group: got %s, want %s", result.ActualMoneyBeforeGroup, wantBefore)
 	}
 	if result.MatchedTier != "long_context" {
 		t.Errorf("tier = %q, want %q", result.MatchedTier, "long_context")
@@ -479,6 +489,7 @@ func TestComputeTieredQuota_Basic(t *testing.T) {
 	if !result.CrossedTier {
 		t.Error("expected crossed_tier=true (estimated standard, actual long_context)")
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
 func TestComputeTieredQuota_SameTier(t *testing.T) {
@@ -487,12 +498,12 @@ func TestComputeTieredQuota_SameTier(t *testing.T) {
 		ExprString:                claudeExpr,
 		ExprHash:                  billingexpr.ExprHashString(claudeExpr),
 		GroupRatio:                1.5,
+		BillingRate:               1,
 		EstimatedPromptTokens:     50000,
 		EstimatedCompletionTokens: 1000,
-		EstimatedQuotaBeforeGroup: (50000*1.5 + 1000*7.5) / 1_000_000 * 500_000,
-		EstimatedQuotaAfterGroup:  billingexpr.QuotaRound((50000*1.5 + 1000*7.5) / 1_000_000 * 500_000 * 1.5),
+		EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.0825"),
+		EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.12375"),
 		EstimatedTier:             "standard",
-		QuotaPerUnit:              500_000,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 80000, C: 2000})
@@ -500,14 +511,18 @@ func TestComputeTieredQuota_SameTier(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantBefore := (80000*1.5 + 2000*7.5) / 1_000_000 * 500_000
-	wantAfter := billingexpr.QuotaRound(wantBefore * 1.5)
-	if result.ActualQuotaAfterGroup != wantAfter {
-		t.Errorf("after group: got %d, want %d", result.ActualQuotaAfterGroup, wantAfter)
+	wantBefore := decimal.RequireFromString("0.135")
+	wantAfter := decimal.RequireFromString("0.2025")
+	if !wantBefore.Equal(result.ActualMoneyBeforeGroup) {
+		t.Errorf("before group: got %s, want %s", result.ActualMoneyBeforeGroup, wantBefore)
+	}
+	if !wantAfter.Equal(result.ActualMoneyAfterGroup) {
+		t.Errorf("after group: got %s, want %s", result.ActualMoneyAfterGroup, wantAfter)
 	}
 	if result.CrossedTier {
 		t.Error("expected crossed_tier=false (both standard)")
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
 // ---------------------------------------------------------------------------
@@ -679,12 +694,12 @@ func TestComputeTieredQuota_WithCache(t *testing.T) {
 		ExprString:                claudeWithCacheExpr,
 		ExprHash:                  billingexpr.ExprHashString(claudeWithCacheExpr),
 		GroupRatio:                1.0,
+		BillingRate:               1,
 		EstimatedPromptTokens:     100000,
 		EstimatedCompletionTokens: 5000,
-		EstimatedQuotaBeforeGroup: (100000*1.5 + 5000*7.5) / 1_000_000 * 500_000,
-		EstimatedQuotaAfterGroup:  billingexpr.QuotaRound((100000*1.5 + 5000*7.5) / 1_000_000 * 500_000),
+		EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.1875"),
+		EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.1875"),
 		EstimatedTier:             "standard",
-		QuotaPerUnit:              500_000,
 	}
 
 	params := billingexpr.TokenParams{P: 100000, C: 5000, CR: 50000, CC: 10000}
@@ -693,9 +708,9 @@ func TestComputeTieredQuota_WithCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantBefore := (100000*1.5 + 5000*7.5 + 50000*0.15 + 10000*1.875) / 1_000_000 * 500_000
-	if math.Abs(result.ActualQuotaBeforeGroup-wantBefore) > 1e-6 {
-		t.Errorf("before group: got %f, want %f", result.ActualQuotaBeforeGroup, wantBefore)
+	wantBefore := decimal.RequireFromString("0.21375")
+	if !wantBefore.Equal(result.ActualMoneyBeforeGroup) {
+		t.Errorf("before group: got %s, want %s", result.ActualMoneyBeforeGroup, wantBefore)
 	}
 	if result.MatchedTier != "standard" {
 		t.Errorf("tier = %q, want %q", result.MatchedTier, "standard")
@@ -703,6 +718,7 @@ func TestComputeTieredQuota_WithCache(t *testing.T) {
 	if result.CrossedTier {
 		t.Error("expected crossed_tier=false (same tier)")
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
 func TestComputeTieredQuota_WithCacheCrossTier(t *testing.T) {
@@ -711,12 +727,12 @@ func TestComputeTieredQuota_WithCacheCrossTier(t *testing.T) {
 		ExprString:                claudeWithCacheExpr,
 		ExprHash:                  billingexpr.ExprHashString(claudeWithCacheExpr),
 		GroupRatio:                2.0,
+		BillingRate:               1,
 		EstimatedPromptTokens:     100000,
 		EstimatedCompletionTokens: 5000,
-		EstimatedQuotaBeforeGroup: (100000*1.5 + 5000*7.5) / 1_000_000 * 500_000,
-		EstimatedQuotaAfterGroup:  billingexpr.QuotaRound((100000*1.5 + 5000*7.5) / 1_000_000 * 500_000 * 2.0),
+		EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.1875"),
+		EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.375"),
 		EstimatedTier:             "standard",
-		QuotaPerUnit:              500_000,
 	}
 
 	params := billingexpr.TokenParams{P: 300000, C: 10000, CR: 50000, CC: 10000}
@@ -725,17 +741,18 @@ func TestComputeTieredQuota_WithCacheCrossTier(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantBefore := (300000*3.0 + 10000*11.25 + 50000*0.3 + 10000*3.75) / 1_000_000 * 500_000
-	wantAfter := billingexpr.QuotaRound(wantBefore * 2.0)
-	if math.Abs(result.ActualQuotaBeforeGroup-wantBefore) > 1e-6 {
-		t.Errorf("before group: got %f, want %f", result.ActualQuotaBeforeGroup, wantBefore)
+	wantBefore := decimal.RequireFromString("1.065")
+	wantAfter := decimal.RequireFromString("2.13")
+	if !wantBefore.Equal(result.ActualMoneyBeforeGroup) {
+		t.Errorf("before group: got %s, want %s", result.ActualMoneyBeforeGroup, wantBefore)
 	}
-	if result.ActualQuotaAfterGroup != wantAfter {
-		t.Errorf("after group: got %d, want %d", result.ActualQuotaAfterGroup, wantAfter)
+	if !wantAfter.Equal(result.ActualMoneyAfterGroup) {
+		t.Errorf("after group: got %s, want %s", result.ActualMoneyAfterGroup, wantAfter)
 	}
 	if !result.CrossedTier {
 		t.Error("expected crossed_tier=true (estimated standard, actual long_context)")
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
 // ---------------------------------------------------------------------------
@@ -745,117 +762,125 @@ func TestComputeTieredQuota_WithCacheCrossTier(t *testing.T) {
 func TestComputeTieredQuota_BasicSettlement(t *testing.T) {
 	exprStr := `tier("default", p + c)`
 	snap := &billingexpr.BillingSnapshot{
-		BillingMode:  "tiered_expr",
-		ExprString:   exprStr,
-		ExprHash:     billingexpr.ExprHashString(exprStr),
-		GroupRatio:   1.0,
-		QuotaPerUnit: 500_000,
+		BillingMode: "tiered_expr",
+		ExprString:  exprStr,
+		ExprHash:    billingexpr.ExprHashString(exprStr),
+		GroupRatio:  1.0,
+		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 3000, C: 2000})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// exprOutput = 5000; quota = 5000 / 1M * 500K = 2500
-	if math.Abs(result.ActualQuotaBeforeGroup-2500) > 1e-6 {
-		t.Errorf("before group = %f, want 2500", result.ActualQuotaBeforeGroup)
+	// exprOutput = 5000; usd = 5000 / 1M = 0.005; money = 0.005 * 1 * 1.
+	want := decimal.RequireFromString("0.005")
+	if !want.Equal(result.ActualMoneyBeforeGroup) {
+		t.Errorf("before group = %s, want %s", result.ActualMoneyBeforeGroup, want)
 	}
-	if result.ActualQuotaAfterGroup != 2500 {
-		t.Errorf("after group = %d, want 2500", result.ActualQuotaAfterGroup)
+	if !want.Equal(result.ActualMoneyAfterGroup) {
+		t.Errorf("after group = %s, want %s", result.ActualMoneyAfterGroup, want)
 	}
 	if result.MatchedTier != "default" {
 		t.Errorf("tier = %q, want default", result.MatchedTier)
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
 func TestComputeTieredQuota_WithGroupRatio(t *testing.T) {
 	exprStr := `tier("default", p + c)`
 	snap := &billingexpr.BillingSnapshot{
-		BillingMode:  "tiered_expr",
-		ExprString:   exprStr,
-		ExprHash:     billingexpr.ExprHashString(exprStr),
-		GroupRatio:   2.0,
-		QuotaPerUnit: 500_000,
+		BillingMode: "tiered_expr",
+		ExprString:  exprStr,
+		ExprHash:    billingexpr.ExprHashString(exprStr),
+		GroupRatio:  2.0,
+		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 1000, C: 500})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// exprOutput = 1500; quotaBeforeGroup = 750; afterGroup = round(750 * 2.0) = 1500
-	if result.ActualQuotaAfterGroup != 1500 {
-		t.Errorf("after group = %d, want 1500", result.ActualQuotaAfterGroup)
+	// exprOutput = 1500; usd = 0.0015; afterGroup = 0.0015 * 2 = 0.003.
+	want := decimal.RequireFromString("0.003")
+	if !want.Equal(result.ActualMoneyAfterGroup) {
+		t.Errorf("after group = %s, want %s", result.ActualMoneyAfterGroup, want)
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
 func TestComputeTieredQuota_ZeroTokens(t *testing.T) {
 	exprStr := `tier("default", p * 2 + c * 10)`
 	snap := &billingexpr.BillingSnapshot{
-		BillingMode:  "tiered_expr",
-		ExprString:   exprStr,
-		ExprHash:     billingexpr.ExprHashString(exprStr),
-		GroupRatio:   1.0,
-		QuotaPerUnit: 500_000,
+		BillingMode: "tiered_expr",
+		ExprString:  exprStr,
+		ExprHash:    billingexpr.ExprHashString(exprStr),
+		GroupRatio:  1.0,
+		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ActualQuotaAfterGroup != 0 {
-		t.Errorf("after group = %d, want 0", result.ActualQuotaAfterGroup)
+	if !decimal.Zero.Equal(result.ActualMoneyAfterGroup) {
+		t.Errorf("after group = %s, want 0", result.ActualMoneyAfterGroup)
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
 func TestComputeTieredQuota_RoundingEdge(t *testing.T) {
-	exprStr := `tier("default", p * 0.5)` // 3 * 0.5 = 1.5 (expr); 1.5 / 1M * 500K = 0.75; round(0.75) = 1
+	exprStr := `tier("default", p * 0.5)` // 3 * 0.5 = 1.5 (expr); usd = 1.5 / 1M = 0.0000015 (8dp).
 	snap := &billingexpr.BillingSnapshot{
-		BillingMode:  "tiered_expr",
-		ExprString:   exprStr,
-		ExprHash:     billingexpr.ExprHashString(exprStr),
-		GroupRatio:   1.0,
-		QuotaPerUnit: 500_000,
+		BillingMode: "tiered_expr",
+		ExprString:  exprStr,
+		ExprHash:    billingexpr.ExprHashString(exprStr),
+		GroupRatio:  1.0,
+		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 3 * 0.5 = 1.5 (expr); quota = 1.5 / 1M * 500K = 0.75; round(0.75) = 1
-	if result.ActualQuotaAfterGroup != 1 {
-		t.Errorf("after group = %d, want 1 (round 0.75 up)", result.ActualQuotaAfterGroup)
+	// 3 * 0.5 = 1.5 (expr); money = 1.5 / 1M = 0.0000015.
+	want := decimal.RequireFromString("0.0000015")
+	if !want.Equal(result.ActualMoneyAfterGroup) {
+		t.Errorf("after group = %s, want %s", result.ActualMoneyAfterGroup, want)
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
 func TestComputeTieredQuota_RoundingEdgeDown(t *testing.T) {
-	exprStr := `tier("default", p * 0.4)` // 3 * 0.4 = 1.2 (expr); 1.2 / 1M * 500K = 0.6; round(0.6) = 1
+	exprStr := `tier("default", p * 0.4)` // 3 * 0.4 = 1.2 (expr); usd = 1.2 / 1M = 0.0000012 (8dp).
 	snap := &billingexpr.BillingSnapshot{
-		BillingMode:  "tiered_expr",
-		ExprString:   exprStr,
-		ExprHash:     billingexpr.ExprHashString(exprStr),
-		GroupRatio:   1.0,
-		QuotaPerUnit: 500_000,
+		BillingMode: "tiered_expr",
+		ExprString:  exprStr,
+		ExprHash:    billingexpr.ExprHashString(exprStr),
+		GroupRatio:  1.0,
+		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 3 * 0.4 = 1.2 (expr); quota = 1.2 / 1M * 500K = 0.6; round(0.6) = 1
-	if result.ActualQuotaAfterGroup != 1 {
-		t.Errorf("after group = %d, want 1 (round 0.6 up)", result.ActualQuotaAfterGroup)
+	want := decimal.RequireFromString("0.0000012")
+	if !want.Equal(result.ActualMoneyAfterGroup) {
+		t.Errorf("after group = %s, want %s", result.ActualMoneyAfterGroup, want)
 	}
+	require.Nil(t, result.MoneyClamp)
 }
 
-func TestComputeTieredQuotaWithRequest_ProbeAffectsQuota(t *testing.T) {
+func TestComputeTieredQuotaWithRequest_ProbeAffectsMoney(t *testing.T) {
 	exprStr := `param("fast") == true ? tier("fast", p * 4) : tier("normal", p * 2)`
 	snap := &billingexpr.BillingSnapshot{
 		BillingMode:   "tiered_expr",
 		ExprString:    exprStr,
 		ExprHash:      billingexpr.ExprHashString(exprStr),
 		GroupRatio:    1.0,
+		BillingRate:   1,
 		EstimatedTier: "normal",
-		QuotaPerUnit:  500_000,
 	}
 
 	// Without request: normal tier
@@ -863,9 +888,9 @@ func TestComputeTieredQuotaWithRequest_ProbeAffectsQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// normal: p*2 = 2000; quota = 2000 / 1M * 500K = 1000
-	if r1.ActualQuotaAfterGroup != 1000 {
-		t.Errorf("normal = %d, want 1000", r1.ActualQuotaAfterGroup)
+	// normal: p*2 = 2000; usd = 0.002; money = 0.002.
+	if !decimal.RequireFromString("0.002").Equal(r1.ActualMoneyAfterGroup) {
+		t.Errorf("normal = %s, want 0.002", r1.ActualMoneyAfterGroup)
 	}
 
 	// With request: fast tier
@@ -875,13 +900,15 @@ func TestComputeTieredQuotaWithRequest_ProbeAffectsQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// fast: p*4 = 4000; quota = 4000 / 1M * 500K = 2000
-	if r2.ActualQuotaAfterGroup != 2000 {
-		t.Errorf("fast = %d, want 2000", r2.ActualQuotaAfterGroup)
+	// fast: p*4 = 4000; usd = 0.004; money = 0.004.
+	if !decimal.RequireFromString("0.004").Equal(r2.ActualMoneyAfterGroup) {
+		t.Errorf("fast = %s, want 0.004", r2.ActualMoneyAfterGroup)
 	}
 	if !r2.CrossedTier {
 		t.Error("expected CrossedTier = true when probe changes tier")
 	}
+	require.Nil(t, r1.MoneyClamp)
+	require.Nil(t, r2.MoneyClamp)
 }
 
 func TestComputeTieredQuota_BoundaryTierCrossing(t *testing.T) {
@@ -891,11 +918,11 @@ func TestComputeTieredQuota_BoundaryTierCrossing(t *testing.T) {
 		ExprString:    exprStr,
 		ExprHash:      billingexpr.ExprHashString(exprStr),
 		GroupRatio:    1.0,
+		BillingRate:   1,
 		EstimatedTier: "small",
-		QuotaPerUnit:  500_000,
 	}
 
-	// At boundary: small, p*1 = 100000; quota = 100000 / 1M * 500K = 50000
+	// At boundary: small, p*1 = 100000; usd = 0.1; money = 0.1.
 	r1, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 100000})
 	if err != nil {
 		t.Fatal(err)
@@ -903,11 +930,11 @@ func TestComputeTieredQuota_BoundaryTierCrossing(t *testing.T) {
 	if r1.MatchedTier != "small" {
 		t.Errorf("at boundary: tier = %s, want small", r1.MatchedTier)
 	}
-	if r1.ActualQuotaAfterGroup != 50000 {
-		t.Errorf("at boundary: quota = %d, want 50000", r1.ActualQuotaAfterGroup)
+	if !decimal.RequireFromString("0.1").Equal(r1.ActualMoneyAfterGroup) {
+		t.Errorf("at boundary: money = %s, want 0.1", r1.ActualMoneyAfterGroup)
 	}
 
-	// Past boundary: large, p*2 = 200002; quota = 200002 / 1M * 500K = 100001
+	// Past boundary: large, p*2 = 200002; usd = 0.200002; money = 0.200002.
 	r2, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 100001})
 	if err != nil {
 		t.Fatal(err)
@@ -915,12 +942,14 @@ func TestComputeTieredQuota_BoundaryTierCrossing(t *testing.T) {
 	if r2.MatchedTier != "large" {
 		t.Errorf("past boundary: tier = %s, want large", r2.MatchedTier)
 	}
-	if r2.ActualQuotaAfterGroup != 100001 {
-		t.Errorf("past boundary: quota = %d, want 100001", r2.ActualQuotaAfterGroup)
+	if !decimal.RequireFromString("0.200002").Equal(r2.ActualMoneyAfterGroup) {
+		t.Errorf("past boundary: money = %s, want 0.200002", r2.ActualMoneyAfterGroup)
 	}
 	if !r2.CrossedTier {
 		t.Error("expected CrossedTier = true")
 	}
+	require.Nil(t, r1.MoneyClamp)
+	require.Nil(t, r2.MoneyClamp)
 }
 
 // ---------------------------------------------------------------------------

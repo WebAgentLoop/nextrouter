@@ -87,8 +87,9 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 	}
 
 	order := &model.SubscriptionOrder{
-		UserId:          userId,
-		PlanId:          plan.Id,
+		UserId: userId,
+		PlanId: plan.Id,
+		// Base-currency semantics: plan.PriceAmount is already base money.
 		Money:           plan.PriceAmount,
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodStripe,

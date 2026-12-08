@@ -21,21 +21,23 @@ import { persist } from 'zustand/middleware'
 
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 
-export type CurrencyDisplayType = 'USD' | 'CNY' | 'TOKENS' | 'CUSTOM'
+/**
+ * @deprecated Legacy display-mode value kept for admin settings UI compat.
+ * Ledger display is base money only; do not branch on this for balances.
+ * History: 'TOKENS' retired in Phase 4a, 'CNY'/'CUSTOM' retired in Phase 4b.
+ */
+export type CurrencyDisplayType = 'USD' | 'CNY' | 'CUSTOM' | 'TOKENS'
 
 export interface CurrencyConfig {
-  /** Whether to render quota values as currency instead of raw units */
-  displayInCurrency: boolean
-  /** Currency presentation strategy configured by the admin */
-  quotaDisplayType: CurrencyDisplayType
-  /** Number of quota units that equal one USD */
-  quotaPerUnit: number
-  /** Exchange rate from USD to the configured local currency */
-  usdExchangeRate: number
-  /** Custom currency symbol configured by the admin (used when type === CUSTOM) */
-  customCurrencySymbol: string
-  /** Exchange rate from USD to the custom currency (used when type === CUSTOM) */
-  customCurrencyExchangeRate: number
+  /** Ledger base-currency display symbol (default "$") */
+  baseCurrencySymbol?: string
+  /** USD -> base-currency multiplier (default 1) */
+  billingRate?: number
+  /**
+   * Latest base-money snapshot from `/api/status` (`billing_rate` echo).
+   * Kept for debugging; balances use per-user `money` fields.
+   */
+  money?: number
 }
 
 export interface SystemConfig {
@@ -48,12 +50,8 @@ export interface SystemConfig {
 }
 
 export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
-  displayInCurrency: true,
-  quotaDisplayType: 'USD',
-  quotaPerUnit: 500000,
-  usdExchangeRate: 1,
-  customCurrencySymbol: '¤',
-  customCurrencyExchangeRate: 1,
+  baseCurrencySymbol: '$',
+  billingRate: 1,
 }
 
 interface SystemConfigState {

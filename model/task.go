@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -59,7 +60,7 @@ type Task struct {
 	UserId        int                   `json:"user_id" gorm:"index"`
 	Group         string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
 	ChannelId     int                   `json:"channel_id" gorm:"index"`
-	Quota         int                   `json:"quota"`
+	Quota         decimal.Decimal       `json:"quota" gorm:"type:decimal(24,8);default:0"`
 	Action        string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
 	Status        TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
 	FailReason    string                `json:"fail_reason"`
@@ -290,8 +291,11 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
+		len(p.AsyncImageRequest) == 0 && p.AsyncImagePrice == nil &&
+		p.TieredBilling == nil && p.BillingRequest == nil && p.TokenName == "" &&
+		p.AsyncImageRouting == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
-		!p.ResultDiscarded && p.RequestPlugins == nil {
+		!p.ResultDiscarded && p.RequestPlugins == nil && p.CredentialAccount == "" {
 		return nil, nil
 	}
 	// 同 Properties.Value:string 避免 PG simple protocol 的 bytea 编码。

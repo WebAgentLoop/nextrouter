@@ -1,6 +1,7 @@
 package service
 
 import (
+	"math"
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // TieredResultWrapper wraps billingexpr.TieredResult for use at the service layer.
@@ -175,6 +177,15 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 	}
 }
 
+// effectiveTieredRate normalizes a snapshot-carried USD -> base-currency
+// multiplier, falling back to 1 for legacy snapshots that predate it.
+func effectiveTieredRate(rate float64) float64 {
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
+		return 1
+	}
+	return rate
+}
+
 func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.BillingSnapshot, error) {
 	if relayInfo == nil {
 		return nil, nil
@@ -189,13 +200,16 @@ func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.B
 		return snap, nil
 	}
 
-	estimatedQuotaAfterGroup := snap.EstimatedQuotaBeforeGroup * groupRatio
-	estimatedQuota, err := billingexpr.QuotaRoundStrict(estimatedQuotaAfterGroup)
-	if err != nil {
-		return nil, err
+	// Single-track: refresh money only (8dp saturation).
+	moneyBefore := snap.EstimatedMoneyBeforeGroup
+	moneyAfter, moneyClamp := common.MoneyFromDecimalChecked(moneyBefore.Mul(decimal.NewFromFloat(groupRatio)))
+	noteMoneyClamp(relayInfo, moneyClamp)
+	if moneyClamp != nil {
+		return nil, moneyClamp
 	}
 	snap.GroupRatio = groupRatio
-	snap.EstimatedQuotaAfterGroup = estimatedQuota
+	snap.EstimatedMoneyBeforeGroup = moneyBefore
+	snap.EstimatedMoneyAfterGroup = moneyAfter
 	return snap, nil
 }
 
@@ -238,9 +252,9 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 	relayInfo.PriceData.FreeModel = false
 
 	if relayInfo.Billing == nil {
-		return PreConsumeBilling(c, snap.EstimatedQuotaAfterGroup, relayInfo)
+		return PreConsumeBilling(c, snap.EstimatedMoneyAfterGroup, relayInfo)
 	}
-	if err := relayInfo.Billing.Reserve(snap.EstimatedQuotaAfterGroup); err != nil {
+	if err := relayInfo.Billing.Reserve(snap.EstimatedMoneyAfterGroup); err != nil {
 		return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 	}
 	relayInfo.FinalPreConsumedQuota = relayInfo.Billing.GetPreConsumedQuota()
@@ -248,13 +262,13 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 }
 
 // TryTieredSettle checks if the request uses tiered_expr billing and, if so,
-// computes the actual quota using the captured BillingSnapshot. Returns:
-//   - ok=true, quota, result  when tiered billing applies
+// computes the actual money using the captured BillingSnapshot. Returns:
+//   - ok=true, money, result  when tiered billing applies
 //   - ok=false, 0, nil        when it doesn't (caller should fall through to existing logic)
-func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenParams) (ok bool, quota int, result *billingexpr.TieredResult) {
+func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenParams) (ok bool, money decimal.Decimal, result *billingexpr.TieredResult) {
 	snap := relayInfo.TieredBillingSnapshot
 	if snap == nil || snap.BillingMode != "tiered_expr" {
-		return false, 0, nil
+		return false, decimal.Zero, nil
 	}
 
 	requestInput := billingexpr.RequestInput{}
@@ -269,19 +283,19 @@ func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenP
 
 	tr, err := billingexpr.ComputeTieredQuotaWithRequest(snap, params, requestInput)
 	if err != nil {
-		quota = relayInfo.FinalPreConsumedQuota
-		if quota <= 0 {
-			quota = snap.EstimatedQuotaAfterGroup
+		money = relayInfo.FinalPreConsumedQuota
+		if money.LessThanOrEqual(decimal.Zero) {
+			money = snap.EstimatedMoneyAfterGroup
 		}
-		return true, quota, nil
+		return true, money, nil
 	}
 
 	// Surface any single-request saturation from settlement onto RelayInfo so the
 	// consume log records it under admin_info, regardless of which caller
-	// (text, audio, WSS) consumes the returned quota. First non-nil wins.
-	noteQuotaClamp(relayInfo, tr.Clamp)
+	// (text, audio, WSS) consumes the returned money. First non-nil wins.
+	noteMoneyClamp(relayInfo, tr.MoneyClamp)
 
-	return true, tr.ActualQuotaAfterGroup, &tr
+	return true, tr.ActualMoneyAfterGroup, &tr
 }
 
 // A failed evaluation retains the reservation and its estimated billing unit.

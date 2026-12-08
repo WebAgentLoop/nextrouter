@@ -773,8 +773,8 @@ func executeTaskSubmissionWith(
 	// past the available quota, as it does for any usage above its reservation.
 	if relayInfo.Billing != nil {
 		stage = "reserve"
-		diagnostics.reserve("reserve_start", result.Quota)
-		if reserveErr := relayInfo.Billing.Reserve(result.Quota); reserveErr != nil {
+		diagnostics.reserve("reserve_start", result.Money)
+		if reserveErr := relayInfo.Billing.Reserve(result.Money); reserveErr != nil {
 			common.SysError(common.LogText("reserve adjusted task billing error: %s", reserveErr.Error()))
 			if !c.Writer.Written() {
 				taskErr = service.TaskErrorWrapperLocal(errors.New("insufficient quota for adjusted task cost"), string(types.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
@@ -782,7 +782,7 @@ func executeTaskSubmissionWith(
 				return nil, taskErr
 			}
 		} else {
-			diagnostics.reserve("reserve_complete", result.Quota)
+			diagnostics.reserve("reserve_complete", result.Money)
 		}
 	}
 	if requestErr := c.Request.Context().Err(); requestErr != nil {
@@ -807,7 +807,7 @@ func executeTaskSubmissionWith(
 		PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
 		TieredSnapshot:  relayInfo.TieredBillingSnapshot,
 	}
-	task.Quota = result.Quota
+	task.Quota = result.Money
 	task.Data = result.TaskData
 	if len(result.PluginState) > 0 {
 		task.PrivateData.PluginState = result.PluginState
@@ -851,7 +851,7 @@ func executeTaskSubmissionWith(
 		// The client of a relayed event stream already holds the vendor's
 		// work, so it is settled and logged without a task row.
 		if c.Writer.Written() {
-			if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
+			if settleErr := service.SettleBilling(c, relayInfo, result.Money); settleErr != nil {
 				common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))
 				return nil, taskErr
 			}
@@ -867,9 +867,9 @@ func executeTaskSubmissionWith(
 	}
 	stage = "settle"
 	diagnostics.durable(task)
-	diagnostics.settleStart(task, result.Quota)
+	diagnostics.settleStart(task, result.Money)
 
-	if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
+	if settleErr := service.SettleBilling(c, relayInfo, result.Money); settleErr != nil {
 		common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to settle task billing"), "task_billing_settlement_failed", http.StatusInternalServerError)
 		diagnostics.failed("settle", "billing_error", taskErr, true)
@@ -882,7 +882,7 @@ func executeTaskSubmissionWith(
 		policy.AddEvent(service.PolicyEvent{Decision: service.PolicyDecision{Action: "stop", Reason: "task_failed", Source: "upstream"}})
 	}
 	service.LogTaskConsumption(c, relayInfo, task)
-	diagnostics.complete(task, result.Quota)
+	diagnostics.complete(task, result.Money)
 
 	return &taskSubmissionOutcome{Result: result, Task: task, RelayInfo: relayInfo}, nil
 }

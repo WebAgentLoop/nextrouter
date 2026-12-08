@@ -155,7 +155,7 @@ func TestResponsesWebSocketRunsRequestPlugins(t *testing.T) {
 	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, client)["type"])
 
 	fixture.closeAndWait(t)
-	assertResponsesWSAccounting(t, fixture, []int{1000, 1000, 1000})
+	assertResponsesWSAccounting(t, fixture, []string{"0.002", "0.002", "0.002"})
 	var logs []model.Log
 	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
 	for index, want := range []string{

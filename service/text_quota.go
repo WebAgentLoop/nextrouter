@@ -59,12 +59,14 @@ type textQuotaSummary struct {
 	CacheCreationRatio5m   float64
 	CacheCreationRatio1h   float64
 	CacheCreationRatio12h  float64
-	Quota                  int
+	// Single-track ledger: base money only (8dp).
+	Money                  decimal.Decimal
+	ToolCallSurchargeMoney decimal.Decimal
+	BillingRate            float64
 	IsClaudeUsageSemantic  bool
 	UsageSemantic          string
 	AudioInputPrice        float64
 	ToolSurchargeItems     []ToolSurchargeItem
-	ToolCallSurchargeQuota decimal.Decimal
 	FixedPriceBilling      bool
 }
 
@@ -77,7 +79,7 @@ func (s *textQuotaSummary) hasBillableUsage() bool {
 	return s.FixedPriceBilling || s.TotalTokens > 0 ||
 		(s.IsClaudeUsageSemantic && (s.CacheTokens > 0 || s.CacheCreationTokens > 0 ||
 			s.CacheCreationTokens5m > 0 || s.CacheCreationTokens1h > 0)) ||
-		!s.ToolCallSurchargeQuota.IsZero()
+		!s.ToolCallSurchargeMoney.IsZero()
 }
 
 func cacheWriteTokensTotal(summary textQuotaSummary) int {
@@ -151,7 +153,8 @@ func mergeToolSurchargeItems(items []ToolSurchargeItem) []ToolSurchargeItem {
 
 func calculateTextToolCallSurcharge(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, summary *textQuotaSummary) decimal.Decimal {
 	dGroupRatio := decimal.NewFromFloat(summary.GroupRatio)
-	dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
+	rate := operation_setting.GetBillingRate()
+	dRate := decimal.NewFromFloat(rate)
 
 	var items []ToolSurchargeItem
 
@@ -180,46 +183,43 @@ func calculateTextToolCallSurcharge(ctx *gin.Context, relayInfo *relaycommon.Rel
 			Mul(decimal.NewFromInt(int64(item.Count))).
 			Div(decimal.NewFromInt(1000)).
 			Mul(dGroupRatio).
-			Mul(dQuotaPerUnit))
+			Mul(dRate))
 	}
 
 	return surcharge
 }
 
-// noteQuotaClamp records the first quota saturation event onto relayInfo so it
-// can later be attached to the consume/task log for admin auditing. First
-// non-nil clamp wins (a single request may hit multiple conversions).
-func noteQuotaClamp(relayInfo *relaycommon.RelayInfo, clamp *common.QuotaClamp) {
+// noteMoneyClamp records the first money saturation event onto relayInfo so it
+// can later be attached to the consume log's admin_info for auditing. First
+// non-nil wins.
+func noteMoneyClamp(relayInfo *relaycommon.RelayInfo, clamp *common.MoneyClamp) {
 	if clamp == nil || relayInfo == nil {
 		return
 	}
-	if relayInfo.QuotaClamp == nil {
-		relayInfo.QuotaClamp = clamp
+	if relayInfo.MoneyClamp == nil {
+		relayInfo.MoneyClamp = clamp
 	}
 }
 
-func composeTieredTextQuota(relayInfo *relaycommon.RelayInfo, summary textQuotaSummary, tieredQuota int, tieredResult *billingexpr.TieredResult) int {
-	if summary.ToolCallSurchargeQuota.IsZero() {
-		return tieredQuota
+func composeTieredTextMoney(relayInfo *relaycommon.RelayInfo, summary textQuotaSummary, tieredMoney decimal.Decimal, tieredResult *billingexpr.TieredResult) decimal.Decimal {
+	if summary.ToolCallSurchargeMoney.IsZero() {
+		return tieredMoney
 	}
 
 	if tieredResult != nil {
 		if snap := relayInfo.TieredBillingSnapshot; snap != nil {
-			quota, clamp := common.QuotaFromDecimalChecked(decimal.NewFromFloat(tieredResult.ActualQuotaBeforeGroup).
-				Mul(decimal.NewFromFloat(snap.GroupRatio)).
-				Add(summary.ToolCallSurchargeQuota))
-			noteQuotaClamp(relayInfo, clamp)
-			return quota
+			// Single-track: total money = tiered after-group money +
+			// tool surcharge money (8dp saturation).
+			afterMoney := tieredResult.ActualMoneyAfterGroup
+			totalMoney, moneyClamp := common.MoneyFromDecimalChecked(afterMoney.Add(summary.ToolCallSurchargeMoney))
+			noteMoneyClamp(relayInfo, moneyClamp)
+			return totalMoney
 		}
 	}
 
-	// Saturate the final sum, not just the surcharge: tieredQuota can be near
-	// MaxQuota and adding the surcharge could push the total past the
-	// single-request quota policy bound.
-	total, clamp := common.QuotaFromDecimalChecked(
-		decimal.NewFromInt(int64(tieredQuota)).Add(summary.ToolCallSurchargeQuota),
-	)
-	noteQuotaClamp(relayInfo, clamp)
+	// Saturate the final sum, not just the surcharge.
+	total, clamp := common.MoneyFromDecimalChecked(tieredMoney.Add(summary.ToolCallSurchargeMoney))
+	noteMoneyClamp(relayInfo, clamp)
 	return total
 }
 
@@ -298,12 +298,13 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	dCacheCreationRatio5m := decimal.NewFromFloat(summary.CacheCreationRatio5m)
 	dCacheCreationRatio1h := decimal.NewFromFloat(summary.CacheCreationRatio1h)
 	dCacheCreationRatio12h := decimal.NewFromFloat(summary.CacheCreationRatio12h)
-	dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
+	rate := operation_setting.GetBillingRate()
+	dRate := decimal.NewFromFloat(rate)
 
 	ratio := dModelRatio.Mul(dGroupRatio)
-	summary.ToolCallSurchargeQuota = calculateTextToolCallSurcharge(ctx, relayInfo, &summary)
+	summary.ToolCallSurchargeMoney = calculateTextToolCallSurcharge(ctx, relayInfo, &summary)
 
-	var audioInputQuota decimal.Decimal
+	var audioInputMoney decimal.Decimal
 	if !relayInfo.PriceData.UsePrice {
 		baseTokens := dPromptTokens
 
@@ -342,8 +343,8 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 			summary.AudioInputPrice = operation_setting.GetGeminiInputAudioPricePerMillionTokens(summary.ModelName)
 			if summary.AudioInputPrice > 0 {
 				baseTokens = baseTokens.Sub(dAudioTokens)
-				audioInputQuota = decimal.NewFromFloat(summary.AudioInputPrice).
-					Div(decimal.NewFromInt(1000000)).Mul(dAudioTokens).Mul(dGroupRatio).Mul(dQuotaPerUnit)
+				audioInputMoney = decimal.NewFromFloat(summary.AudioInputPrice).
+					Div(decimal.NewFromInt(1000000)).Mul(dAudioTokens).Mul(dGroupRatio).Mul(dRate)
 			}
 		}
 
@@ -355,33 +356,45 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 			baseTokens = decimal.Zero
 		}
 
-		promptQuota := baseTokens.Add(cachedTokensWithRatio).Add(imageTokensWithRatio).Add(cachedCreationTokensWithRatio)
-		completionQuota := dCompletionTokens.Mul(dCompletionRatio)
-		quotaCalculateDecimal := promptQuota.Add(completionQuota).Mul(ratio)
-		quotaCalculateDecimal = quotaCalculateDecimal.Add(audioInputQuota)
-		quotaCalculateDecimal = relayInfo.PriceData.ApplyOtherRatiosToDecimal(quotaCalculateDecimal)
-		quotaCalculateDecimal = quotaCalculateDecimal.Add(summary.ToolCallSurchargeQuota)
+		promptTokensWeighted := baseTokens.Add(cachedTokensWithRatio).Add(imageTokensWithRatio).Add(cachedCreationTokensWithRatio)
+		completionWeighted := dCompletionTokens.Mul(dCompletionRatio)
+		weightedTotal := promptTokensWeighted.Add(completionWeighted).Mul(dModelRatio).Mul(dGroupRatio)
+		// Single-track: money = weightedTokens * BillingRate * 2 / 1M (8dp).
+		moneyRaw := weightedTotal.Mul(dRate).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+		moneyRaw = moneyRaw.Add(audioInputMoney)
+		moneyRaw = relayInfo.PriceData.ApplyOtherRatiosToDecimal(moneyRaw)
+		moneyRaw = moneyRaw.Add(summary.ToolCallSurchargeMoney)
 
-		if !ratio.IsZero() && quotaCalculateDecimal.LessThanOrEqual(decimal.Zero) {
-			quotaCalculateDecimal = decimal.NewFromInt(1)
+		if !ratio.IsZero() && moneyRaw.LessThanOrEqual(decimal.Zero) {
+			moneyRaw = decimal.NewFromInt(1).Div(decimal.NewFromInt(100000000))
 		}
-		quota, clamp := common.QuotaFromDecimalChecked(quotaCalculateDecimal)
-		summary.Quota = quota
-		noteQuotaClamp(relayInfo, clamp)
+		// Single-track ledger: money only (8dp saturation).
+		summary.BillingRate = rate
+		moneyTotal, moneyClamp := common.MoneyFromDecimalChecked(moneyRaw)
+		noteMoneyClamp(relayInfo, moneyClamp)
+		summary.Money = moneyTotal
 	} else {
-		quotaCalculateDecimal := dModelPrice.Mul(dQuotaPerUnit).Mul(dGroupRatio)
-		quotaCalculateDecimal = quotaCalculateDecimal.Add(audioInputQuota)
-		quotaCalculateDecimal = relayInfo.PriceData.ApplyOtherRatiosToDecimal(quotaCalculateDecimal)
-		quotaCalculateDecimal = quotaCalculateDecimal.Add(summary.ToolCallSurchargeQuota)
-		quota, clamp := common.QuotaFromDecimalChecked(quotaCalculateDecimal)
-		summary.Quota = quota
-		noteQuotaClamp(relayInfo, clamp)
+		// Single-track: money = USD * BillingRate * GroupRatio (8dp), then
+		// other ratios and tool surcharge.
+		summary.BillingRate = rate
+		moneyDec, moneyClamp := common.MoneyFromDecimalChecked(dModelPrice.Mul(dRate).Mul(dGroupRatio))
+		noteMoneyClamp(relayInfo, moneyClamp)
+		audioMoneyRaw := decimal.NewFromFloat(summary.AudioInputPrice).
+			Div(decimal.NewFromInt(1000000)).Mul(dAudioTokens).Mul(dGroupRatio).Mul(dRate)
+		audioMoney, audioMoneyClamp := common.MoneyFromDecimalChecked(audioMoneyRaw)
+		noteMoneyClamp(relayInfo, audioMoneyClamp)
+		moneyDec = moneyDec.Add(audioMoney)
+		moneyDec = relayInfo.PriceData.ApplyOtherRatiosToDecimal(moneyDec)
+		moneyDec = moneyDec.Add(summary.ToolCallSurchargeMoney)
+		moneyStored, moneyClamp := common.MoneyFromDecimalChecked(moneyDec)
+		noteMoneyClamp(relayInfo, moneyClamp)
+		summary.Money = moneyStored
 	}
 
 	if !summary.hasBillableUsage() {
-		summary.Quota = 0
-	} else if !ratio.IsZero() && summary.Quota == 0 {
-		summary.Quota = 1
+		summary.Money = decimal.Zero
+	} else if !ratio.IsZero() && summary.Money.IsZero() {
+		summary.Money = decimal.NewFromInt(1).Div(decimal.NewFromInt(100000000))
 	}
 
 	return summary
@@ -426,11 +439,11 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			tieredUsedVars = billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
 		}
 		tieredTokens = BuildTieredTokenParams(billingUsage, summary.IsClaudeUsageSemantic, tieredUsedVars)
-		tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, tieredTokens)
+		tieredOk, tieredMoney, tieredRes := TryTieredSettle(relayInfo, tieredTokens)
 		if tieredOk {
 			tieredBillingApplied = true
 			tieredResult = tieredRes
-			summary.Quota = composeTieredTextQuota(relayInfo, summary, tieredQuota, tieredRes)
+			summary.Money = composeTieredTextMoney(relayInfo, summary, tieredMoney, tieredRes)
 			summary.FixedPriceBilling = isFixedPriceSettlement(relayInfo, tieredRes)
 			if summary.FixedPriceBilling {
 				summary.AudioInputPrice = 0
@@ -439,31 +452,31 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 
 	for _, item := range summary.ToolSurchargeItems {
-		q := decimal.NewFromFloat(item.Price).
+		m := decimal.NewFromFloat(item.Price).
 			Mul(decimal.NewFromInt(int64(item.Count))).
 			Div(decimal.NewFromInt(1000)).
 			Mul(decimal.NewFromFloat(summary.GroupRatio)).
-			Mul(decimal.NewFromFloat(common.QuotaPerUnit))
-		extraContent = append(extraContent, common.NewMessage("{{name}} called {{count}} times, cost {{quota}}", map[string]any{
+			Mul(decimal.NewFromFloat(operation_setting.GetBillingRate()))
+		extraContent = append(extraContent, common.NewMessage("{{name}} called {{count}} times, cost {{money}}", map[string]any{
 			"name":  item.Name,
 			"count": item.Count,
-			"quota": logger.FormatQuota(common.QuotaFromDecimal(q)),
+			"money": logger.FormatMoney(m),
 		}))
 	}
 	if summary.AudioInputPrice > 0 && summary.AudioTokens > 0 {
-		q := decimal.NewFromFloat(summary.AudioInputPrice).Div(decimal.NewFromInt(1000000)).Mul(decimal.NewFromInt(int64(summary.AudioTokens))).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
-		extraContent = append(extraContent, common.NewMessage("Audio input cost {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaFromDecimal(q))}))
+		m := decimal.NewFromFloat(summary.AudioInputPrice).Div(decimal.NewFromInt(1000000)).Mul(decimal.NewFromInt(int64(summary.AudioTokens))).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(operation_setting.GetBillingRate()))
+		extraContent = append(extraContent, common.NewMessage("Audio input cost {{money}}", map[string]any{"money": logger.FormatMoney(m)}))
 	}
 
 	if !summary.hasBillableUsage() {
 		extraContent = append(extraContent, common.NewMessage("Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"))
-		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
+		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume money, userId %d, channelId %d, tokenId %d, model %s, pre-consumed money %s", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota.StringFixed(8)))
 	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
+		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Money)
+		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Money)
 	}
 
-	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
+	if err := SettleBilling(ctx, relayInfo, summary.Money); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
 
@@ -540,7 +553,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	}
 
-	attachQuotaSaturation(ctx, relayInfo, other)
+	attachMoneySaturation(ctx, relayInfo, other)
 
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
@@ -548,7 +561,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		CompletionTokens: summary.CompletionTokens,
 		ModelName:        logModel,
 		TokenName:        summary.TokenName,
-		Quota:            summary.Quota,
+		Quota:            summary.Money,
 		Content:          extraContent,
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(summary.UseTimeSeconds),

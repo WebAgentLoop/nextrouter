@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,11 +65,13 @@ func TestModelPriceHelperTieredUsesPreloadedRequestInput(t *testing.T) {
 		BillingRatios: map[string]float64{"n": 3},
 	})
 	require.NoError(t, err)
-	require.Equal(t, 1500, priceData.QuotaToPreConsume)
+	// Single-track money-only: 3000 / 1M * BillingRate(1) = 0.003 (8dp).
+	require.True(t, decimal.RequireFromString("0.003").Equal(priceData.MoneyToPreConsume), "money = %s", priceData.MoneyToPreConsume)
 	require.NotNil(t, info.TieredBillingSnapshot)
 	require.Equal(t, "stream", info.TieredBillingSnapshot.EstimatedTier)
 	require.Equal(t, billing_setting.BillingModeTieredExpr, info.TieredBillingSnapshot.BillingMode)
-	require.Equal(t, common.QuotaPerUnit, info.TieredBillingSnapshot.QuotaPerUnit)
+	require.Equal(t, float64(1), info.TieredBillingSnapshot.BillingRate)
+	require.True(t, decimal.RequireFromString("0.003").Equal(info.TieredBillingSnapshot.EstimatedMoneyAfterGroup), "money = %s", info.TieredBillingSnapshot.EstimatedMoneyAfterGroup)
 }
 
 func TestFixedPricePreConsumeAndRealtimeRejection(t *testing.T) {
@@ -103,7 +106,8 @@ func TestFixedPricePreConsumeAndRealtimeRejection(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, 7500, price.QuotaToPreConsume)
+			// Single-track: fixed 0.01 USD * BillingRate(1) * group(1.5) = 0.015.
+			require.True(t, decimal.RequireFromString("0.015").Equal(price.MoneyToPreConsume), "money = %s", price.MoneyToPreConsume)
 			require.NotNil(t, info.TieredBillingSnapshot)
 			assert.Equal(t, billingexpr.BillingUnitRequest, info.TieredBillingSnapshot.EstimatedBillingUnit)
 			require.NotNil(t, info.TieredBillingSnapshot.EstimatedFixedPrice)
@@ -136,15 +140,15 @@ func TestModelPriceHelperTieredInputPreConsumeMultiplier(t *testing.T) {
 		prompt     int
 		maxTokens  int
 		multiplier float64
-		expected   int
+		expected   string
 	}{
-		{"default uses only input", "default", 1000, 0, 1, 1500},
-		{"explicit output limit does not increase reservation", "default", 1000, 100, 1, 1500},
-		{"fraction below one", "default", 1000, 0, 0.5, 750},
-		{"fraction above one preserves context tier", "default", 1000, 0, 2.5, 3750},
-		{"small input has no token floor", "default", 100, 0, 1, 150},
-		{"zero input", "default", 0, 100, 1, 0},
-		{"free group", "free", 1000, 0, 2.5, 0},
+		{"default uses only input", "default", 1000, 0, 1, "0.003"},
+		{"explicit output limit does not increase reservation", "default", 1000, 100, 1, "0.003"},
+		{"fraction below one", "default", 1000, 0, 0.5, "0.0015"},
+		{"fraction above one preserves context tier", "default", 1000, 0, 2.5, "0.0075"},
+		{"small input has no token floor", "default", 100, 0, 1, "0.0003"},
+		{"zero input", "default", 0, 100, 1, "0"},
+		{"free group", "free", 1000, 0, 2.5, "0"},
 	}
 
 	for _, tc := range cases {
@@ -170,15 +174,15 @@ func TestModelPriceHelperTieredInputPreConsumeMultiplier(t *testing.T) {
 			operation_setting.GetQuotaSetting().PreConsumeMultiplier = tc.multiplier
 			priceData, err := ModelPriceHelper(ctx, info, tc.prompt, &types.TokenCountMeta{MaxTokens: tc.maxTokens})
 			require.NoError(t, err)
-			assert.Equal(t, tc.expected, priceData.QuotaToPreConsume)
+			require.True(t, decimal.RequireFromString(tc.expected).Equal(priceData.MoneyToPreConsume), "money = %s want %s", priceData.MoneyToPreConsume, tc.expected)
 			require.NotNil(t, info.TieredBillingSnapshot)
 			actual, err := billingexpr.ComputeTieredQuotaWithRequest(info.TieredBillingSnapshot, billingexpr.TokenParams{P: 1000, C: 100, Len: 1000}, *info.BillingRequestInput)
 			require.NoError(t, err)
-			wantActual := 2250
+			wantActual := "0.0045"
 			if tc.group == "free" {
-				wantActual = 0
+				wantActual = "0"
 			}
-			assert.Equal(t, wantActual, actual.ActualQuotaAfterGroup, "reservation multiplier must not change settlement")
+			assert.True(t, decimal.RequireFromString(wantActual).Equal(actual.ActualMoneyAfterGroup), "reservation multiplier must not change settlement: got %s", actual.ActualMoneyAfterGroup)
 		})
 	}
 }
@@ -216,10 +220,9 @@ func TestModelPriceHelperTieredRejectsPreConsumeOverflow(t *testing.T) {
 
 	_, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 
-	var clamp *common.QuotaClamp
+	var clamp *common.MoneyClamp
 	require.ErrorAs(t, err, &clamp)
-	require.Equal(t, "QuotaRound", clamp.Op)
-	require.Equal(t, common.QuotaClampOverflow, clamp.Kind)
+	require.Equal(t, common.MoneyClampOverflow, clamp.Kind)
 }
 
 func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T) {
@@ -234,7 +237,7 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 	modelPrices, err := common.Marshal(map[string]float64{
 		"fixed-image-price":      0.04,
 		"fractional-image-price": 0.0000012,
-		"overflow-image-price":   float64(common.MaxQuota) / common.QuotaPerUnit / 2,
+		"overflow-image-price":   500000000,
 	})
 	require.NoError(t, err)
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(string(modelPrices)))
@@ -245,21 +248,21 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 	tests := []struct {
 		name           string
 		model          string
-		wantQuota      int
+		wantMoney      string
 		wantUsePrice   bool
 		wantImageCount bool
 	}{
 		{
 			name:           "fixed price applies image count",
 			model:          "fixed-image-price",
-			wantQuota:      180000,
+			wantMoney:      "0.36",
 			wantUsePrice:   true,
 			wantImageCount: true,
 		},
 		{
 			name:         "ratio price ignores request billing ratios",
 			model:        "ratio-image-price",
-			wantQuota:    15000,
+			wantMoney:    "0.03",
 			wantUsePrice: false,
 		},
 	}
@@ -281,7 +284,7 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 			priceData, err := ModelPriceHelper(ctx, info, 1000, meta)
 
 			require.NoError(t, err)
-			require.Equal(t, tt.wantQuota, priceData.QuotaToPreConsume)
+			require.True(t, decimal.RequireFromString(tt.wantMoney).Equal(priceData.MoneyToPreConsume), "money = %s want %s", priceData.MoneyToPreConsume, tt.wantMoney)
 			require.Equal(t, tt.wantUsePrice, priceData.UsePrice)
 			require.Equal(t, tt.wantImageCount, priceData.HasOtherRatio("n"))
 			require.Equal(t, priceData.OtherRatios(), info.PriceData.OtherRatios())
@@ -302,15 +305,14 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 	ctx, info := newInfo("fractional-image-price")
 	priceData, err := ModelPriceHelper(ctx, info, 0, meta)
 	require.NoError(t, err)
-	// 0.0000012 * 500000 * 3 = 1.8, then truncate once to 1.
-	require.Equal(t, 1, priceData.QuotaToPreConsume)
+	// 0.0000012 * 3 = 0.0000036 base money (8dp).
+	require.True(t, decimal.RequireFromString("0.0000036").Equal(priceData.MoneyToPreConsume), "money = %s", priceData.MoneyToPreConsume)
 
 	ctx, info = newInfo("overflow-image-price")
 	_, err = ModelPriceHelper(ctx, info, 0, meta)
-	var clamp *common.QuotaClamp
+	var clamp *common.MoneyClamp
 	require.ErrorAs(t, err, &clamp)
-	require.Equal(t, "QuotaFromFloat", clamp.Op)
-	require.Equal(t, common.QuotaClampOverflow, clamp.Kind)
+	require.Equal(t, common.MoneyClampOverflow, clamp.Kind)
 	require.Nil(t, info.Billing)
 }
 
@@ -762,16 +764,17 @@ func TestInputPreConsumeMultiplierLegacyAndRequestPrices(t *testing.T) {
 		"group_ratio_setting.group_ratio": `{"default":1}`,
 	}))
 	for _, tc := range []struct {
-		model        string
-		multiplier   float64
-		prompt, want int
+		model      string
+		multiplier float64
+		prompt     int
+		want       string
 	}{
-		{"legacy-input-policy", 0.5, 100, 75},
-		{"legacy-input-policy", 2.5, 100, 375},
-		{"legacy-input-policy", 1, 0, 0},
-		{"request-input-policy", 2.5, 100, 5000},
-		{"fixed-input-policy", 2.5, 100, 5000},
-		{"image-input-policy", 2.5, 100, 375},
+		{"legacy-input-policy", 0.5, 100, "0.00015"},
+		{"legacy-input-policy", 2.5, 100, "0.00075"},
+		{"legacy-input-policy", 1, 0, "0"},
+		{"request-input-policy", 2.5, 100, "0.01"},
+		{"fixed-input-policy", 2.5, 100, "0.01"},
+		{"image-input-policy", 2.5, 100, "0.00075"},
 	} {
 		t.Run(tc.model+"/"+fmt.Sprint(tc.multiplier, "/", tc.prompt), func(t *testing.T) {
 			operation_setting.GetQuotaSetting().PreConsumeMultiplier = tc.multiplier
@@ -780,25 +783,32 @@ func TestInputPreConsumeMultiplierLegacyAndRequestPrices(t *testing.T) {
 			info := &relaycommon.RelayInfo{OriginModelName: tc.model, UserGroup: "default", UsingGroup: "default", BillingRequestInput: &billingexpr.RequestInput{}}
 			price, err := ModelPriceHelper(ctx, info, tc.prompt, &types.TokenCountMeta{MaxTokens: 10000})
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, price.QuotaToPreConsume)
+			require.True(t, decimal.RequireFromString(tc.want).Equal(price.MoneyToPreConsume), "money = %s want %s", price.MoneyToPreConsume, tc.want)
 			if tc.model == "image-input-policy" {
-				reservation := &priceTestReservation{held: price.QuotaToPreConsume}
+				reservation := &priceTestReservation{held: price.MoneyToPreConsume}
 				info.Billing = reservation
 				operation_setting.GetQuotaSetting().PreConsumeMultiplier = 10
 				require.Nil(t, service.PrepareImageBillingForRequest(ctx, info, 2))
-				assert.Equal(t, 750, reservation.held, "retry must reuse the original fractional multiplier")
+				assert.True(t, decimal.RequireFromString("0.0015").Equal(reservation.held), "retry must reuse the original fractional multiplier: got %s", reservation.held)
 			}
 		})
 	}
 }
 
 // priceTestReservation observes the reservation requested before image submission.
-type priceTestReservation struct{ held int }
+type priceTestReservation struct{ held decimal.Decimal }
 
-func (s *priceTestReservation) Settle(int) error         { return nil }
-func (s *priceTestReservation) Refund(*gin.Context)      {}
-func (s *priceTestReservation) NeedsRefund() bool        { return false }
-func (s *priceTestReservation) GetPreConsumedQuota() int { return s.held }
-func (s *priceTestReservation) Reserve(quota int) error  { s.held = max(s.held, quota); return nil }
+func (s *priceTestReservation) Settle(decimal.Decimal) error         { return nil }
+func (s *priceTestReservation) Refund(*gin.Context)                  {}
+func (s *priceTestReservation) NeedsRefund() bool                    { return false }
+func (s *priceTestReservation) GetPreConsumedQuota() decimal.Decimal { return s.held }
+func (s *priceTestReservation) Reserve(targetMoney decimal.Decimal) error {
+	if targetMoney.GreaterThan(s.held) {
+		s.held = targetMoney
+	}
+	return nil
+}
 
-func (s *priceTestReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+func (s *priceTestReservation) ReserveBeforeSubmit(targetMoney decimal.Decimal) error {
+	return s.Reserve(targetMoney)
+}

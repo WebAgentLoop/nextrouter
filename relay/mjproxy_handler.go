@@ -220,7 +220,7 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		}
 	}
 
-	if userQuota-priceData.Quota < 0 {
+	if userQuota.Sub(priceData.MoneyAmount).IsNegative() {
 		return &dto.MidjourneyResponse{
 			Code:        4,
 			Description: "quota_not_enough",
@@ -257,7 +257,7 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 	billingPrepared, billingErr := service.PrepareMidjourneyTaskBilling(
 		info,
 		midjourneyTask,
-		priceData.Quota,
+		priceData.MoneyAmount,
 		mjResp.StatusCode == http.StatusOK && midjResponse.Code == 1,
 	)
 	if billingErr != nil {
@@ -543,7 +543,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		}
 	}
 
-	if consumeQuota && userQuota-priceData.Quota < 0 {
+	if consumeQuota && userQuota.Sub(priceData.MoneyAmount).IsNegative() {
 		return &dto.MidjourneyResponse{
 			Code:        4,
 			Description: "quota_not_enough",
@@ -632,7 +632,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	billingPrepared, billingErr := service.PrepareMidjourneyTaskBilling(
 		relayInfo,
 		midjourneyTask,
-		priceData.Quota,
+		priceData.MoneyAmount,
 		consumeQuota && midjResponseWithStatus.StatusCode == http.StatusOK,
 	)
 	if billingErr != nil {

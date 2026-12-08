@@ -55,14 +55,14 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
   }[] = [
     {
       label: t('Current Balance'),
-      value: formatQuota(props.user?.quota ?? 0),
+      value: formatQuota(props.user?.quota ?? 0, props.user?.money),
       description: t('Remaining quota'),
       icon: WalletCards,
       tone: 'success',
     },
     {
       label: t('Total Usage'),
-      value: formatQuota(props.user?.used_quota ?? 0),
+      value: formatQuota(props.user?.used_quota ?? 0, props.user?.used_money),
       description: t('Total consumed quota'),
       icon: BarChart3,
       tone: 'info',

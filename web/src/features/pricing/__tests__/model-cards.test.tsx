@@ -72,7 +72,7 @@ beforeEach(() => {
     storage: createJSONStorage(() => localStorage),
   })
   useSystemConfigStore.getState().setConfig({
-    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
+    currency: { ...DEFAULT_CURRENCY_CONFIG, baseCurrencySymbol: '$' },
   })
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },

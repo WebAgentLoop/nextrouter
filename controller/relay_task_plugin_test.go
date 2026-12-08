@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -38,7 +39,7 @@ type taskSubmissionTestBilling struct {
 	refunds    int
 }
 
-func (b *taskSubmissionTestBilling) Settle(int) error {
+func (b *taskSubmissionTestBilling) Settle(decimal.Decimal) error {
 	*b.events = append(*b.events, "settle")
 	if b.onSettle != nil {
 		b.onSettle()
@@ -51,14 +52,18 @@ func (b *taskSubmissionTestBilling) Refund(*gin.Context) {
 	b.refunds++
 }
 
-func (b *taskSubmissionTestBilling) NeedsRefund() bool        { return b.refunds == 0 }
-func (b *taskSubmissionTestBilling) GetPreConsumedQuota() int { return 0 }
-func (b *taskSubmissionTestBilling) Reserve(int) error {
+func (b *taskSubmissionTestBilling) NeedsRefund() bool { return b.refunds == 0 }
+func (b *taskSubmissionTestBilling) GetPreConsumedQuota() decimal.Decimal {
+	return decimal.Zero
+}
+func (b *taskSubmissionTestBilling) Reserve(decimal.Decimal) error {
 	*b.events = append(*b.events, "reserve")
 	return b.reserveErr
 }
 
-func (b *taskSubmissionTestBilling) ReserveBeforeSubmit(quota int) error { return b.Reserve(quota) }
+func (b *taskSubmissionTestBilling) ReserveBeforeSubmit(target decimal.Decimal) error {
+	return b.Reserve(target)
+}
 
 func TestPresentTaskSubmissionUsesNativePresenterAfterPersistence(t *testing.T) {
 	plugin, err := pluginruntime.CompilePlugin(`
@@ -592,8 +597,11 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 				_, _ = w.Write(encoded)
 			}))
 			defer server.Close()
-			initial := int(20 * common.QuotaPerUnit)
-			user := model.User{Username: fmt.Sprintf("task_user_%d", index), AffCode: fmt.Sprintf("task_aff_%d", index), Quota: initial}
+			// Single-track money-only: money = USD * BillingRate * GroupRatio, 8dp.
+			// Historical quota units / 500000 = money (Rate=1, Group=1).
+			// initial 20 money, want = count * 0.01 money.
+			initialMoney := decimal.RequireFromString("20")
+			user := model.User{Username: fmt.Sprintf("task_user_%d", index), AffCode: fmt.Sprintf("task_aff_%d", index), Quota: initialMoney}
 			require.NoError(t, db.Create(&user).Error)
 			ch := model.Channel{Name: "test provider", Type: constant.ChannelTypeTaskPlugin}
 			require.NoError(t, db.Create(&ch).Error)
@@ -618,36 +626,37 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 			outcome, taskErr := executeTaskSubmission(c, info)
 			require.Nil(t, taskErr)
 			require.NotNil(t, outcome)
-			want := common.QuotaRound(tc.count * 0.01 * common.QuotaPerUnit)
-			assert.Equal(t, want, outcome.Result.Quota)
-			assert.Equal(t, want, info.PriceData.Quota)
+			wantMoney, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(tc.count).Mul(decimal.RequireFromString("0.01")))
+			require.Nil(t, moneyClamp)
+			assert.True(t, wantMoney.Equal(outcome.Result.Money), "result money %s want %s", outcome.Result.Money, wantMoney)
+			assert.True(t, decimal.RequireFromString("0.04").Equal(info.PriceData.MoneyToPreConsume), "price money %s want 0.04", info.PriceData.MoneyToPreConsume)
 			var stored model.Task
 			require.NoError(t, db.Where("task_id = ?", info.PublicTaskID).First(&stored).Error)
-			assert.Equal(t, want, stored.Quota)
+			assert.True(t, wantMoney.Equal(stored.Quota), "stored quota %s want %s", stored.Quota, wantMoney)
 			assert.Equal(t, model.TaskStatus(tc.status), stored.Status)
 			assert.Positive(t, stored.FinishTime)
-			assert.Equal(t, float64(4), info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup/(0.01*common.QuotaPerUnit))
+			assert.True(t, decimal.RequireFromString("0.04").Equal(info.TieredBillingSnapshot.EstimatedMoneyBeforeGroup), "estimated %s", info.TieredBillingSnapshot.EstimatedMoneyBeforeGroup)
 			if tc.status == "SUCCESS" {
 				assert.Equal(t, tc.count, stored.PrivateData.BillingContext.TieredSnapshot.UsageFacts["units"])
 			}
 			var updated model.User
 			require.NoError(t, db.First(&updated, user.Id).Error)
-			assert.Equal(t, initial-want, updated.Quota)
-			assert.Equal(t, want, updated.UsedQuota)
+			assert.True(t, initialMoney.Sub(wantMoney).Equal(updated.Quota), "user quota %s", updated.Quota)
+			assert.True(t, wantMoney.Equal(updated.UsedQuota), "used %s", updated.UsedQuota)
 			var logs []model.Log
 			require.NoError(t, db.Where("user_id = ?", user.Id).Find(&logs).Error)
 			require.Len(t, logs, 1)
-			assert.Equal(t, want, logs[0].Quota)
+			assert.True(t, wantMoney.Equal(logs[0].Quota), "log quota %s want %s", logs[0].Quota, wantMoney)
 			var other map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
 			if tc.status == "SUCCESS" {
 				assert.Equal(t, tc.count, other["usage_facts"].(map[string]any)["units"])
 			}
 			assert.False(t, c.Writer.Written(), "presentation must follow persistence and settlement")
-			require.NoError(t, info.Billing.Settle(want))
+			require.NoError(t, info.Billing.Settle(wantMoney))
 			info.Billing.Refund(c)
 			require.NoError(t, db.First(&updated, user.Id).Error)
-			assert.Equal(t, initial-want, updated.Quota, "terminal settlement is idempotent")
+			assert.True(t, initialMoney.Sub(wantMoney).Equal(updated.Quota), "terminal settlement is idempotent, got %s", updated.Quota)
 		})
 	}
 }
@@ -681,7 +690,7 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	c := taskSubmissionTestContext()
 	info := taskSubmissionRelayInfo(billing)
 	outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
-		return &relay.TaskSubmitResult{Platform: "plugin", Quota: 600, Immediate: &relaycommon.TaskInfo{Status: "SUCCESS"}}, nil
+		return &relay.TaskSubmitResult{Platform: "plugin", Money: decimal.RequireFromString("600"), Immediate: &relaycommon.TaskInfo{Status: "SUCCESS"}}, nil
 	})
 	require.Nil(t, outcome)
 	require.NotNil(t, taskErr)

@@ -23,7 +23,6 @@ import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 import {
   useSystemConfigStore,
   type CurrencyConfig,
-  type CurrencyDisplayType,
   type SystemConfig,
   DEFAULT_CURRENCY_CONFIG,
 } from '@/stores/system-config-store'
@@ -57,37 +56,42 @@ function toNumber(value: unknown, fallback: number): number {
   return fallback
 }
 
+function toSymbol(value: unknown, fallback: string): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed !== '') return trimmed
+  }
+  return fallback
+}
+
+function defaultBaseSymbol(): string {
+  return DEFAULT_CURRENCY_CONFIG.baseCurrencySymbol ?? '$'
+}
+
+function defaultBillingRate(): number {
+  return DEFAULT_CURRENCY_CONFIG.billingRate ?? 1
+}
+
 /**
- * Map `/api/status` response data to our persisted system config structure
+ * Map `/api/status` response data to our persisted system config structure.
+ * Phase 4b: base money only (`base_currency_symbol`, `billing_rate`, `money`).
+ * Legacy quota-display keys (`quota_per_unit`, `display_in_currency`,
+ * `quota_display_type`, `usd_exchange_rate`, `custom_currency_*`) are ignored.
  */
 export function mapStatusDataToConfig(
   data: StatusData | undefined | null
 ): Partial<SystemConfig> {
   if (!data) return {}
 
-  const quotaDisplayType =
-    (data.quota_display_type as CurrencyDisplayType | undefined) ??
-    DEFAULT_CURRENCY_CONFIG.quotaDisplayType
-
   const currency: CurrencyConfig = {
-    displayInCurrency:
-      (data.display_in_currency as boolean | undefined) ??
-      DEFAULT_CURRENCY_CONFIG.displayInCurrency,
-    quotaDisplayType,
-    quotaPerUnit: toNumber(
-      data.quota_per_unit,
-      DEFAULT_CURRENCY_CONFIG.quotaPerUnit
+    baseCurrencySymbol: toSymbol(
+      data.base_currency_symbol,
+      defaultBaseSymbol()
     ),
-    usdExchangeRate: toNumber(
-      data.usd_exchange_rate,
-      DEFAULT_CURRENCY_CONFIG.usdExchangeRate
-    ),
-    customCurrencySymbol:
-      (data.custom_currency_symbol as string | undefined)?.trim() ||
-      DEFAULT_CURRENCY_CONFIG.customCurrencySymbol,
-    customCurrencyExchangeRate: toNumber(
-      data.custom_currency_exchange_rate,
-      DEFAULT_CURRENCY_CONFIG.customCurrencyExchangeRate
+    billingRate: toNumber(data.billing_rate, defaultBillingRate()),
+    money: toNumber(
+      data.money,
+      toNumber(data.billing_rate, defaultBillingRate())
     ),
   }
 

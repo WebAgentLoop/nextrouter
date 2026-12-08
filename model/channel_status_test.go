@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -190,7 +191,7 @@ func TestChannelOtherInfoWritesKeepConcurrentChanges(t *testing.T) {
 	common.MemoryCacheEnabled = false
 
 	t.Run("a status change and a balance query of another node", func(t *testing.T) {
-		channel := Channel{Name: "status-race", Key: "original-key", Status: common.ChannelStatusEnabled, Models: "original-model", Group: "default", UsedQuota: 100}
+		channel := Channel{Name: "status-race", Key: "original-key", Status: common.ChannelStatusEnabled, Models: "original-model", Group: "default", UsedQuota: decimal.NewFromInt(100)}
 		require.NoError(t, channel.Insert())
 		concurrentInfo := ChannelInfo{MultiKeyMode: constant.MultiKeyModePolling, MultiKeyPollingIndex: 1}
 		writeAfterNextChannelRead(t, channel.Id, func(stored *Channel) map[string]any {
@@ -217,7 +218,7 @@ func TestChannelOtherInfoWritesKeepConcurrentChanges(t *testing.T) {
 		require.NotNil(t, detail.Amount)
 		assert.Equal(t, 7.0, *detail.Amount)
 		assert.Equal(t, "rotated-key", stored.Key)
-		assert.Equal(t, int64(350), stored.UsedQuota)
+		assert.True(t, decimal.NewFromInt(350).Equal(stored.UsedQuota), "used = %s", stored.UsedQuota)
 		assert.Equal(t, "concurrent-model", stored.Models)
 		assert.Equal(t, concurrentInfo, stored.ChannelInfo)
 	})

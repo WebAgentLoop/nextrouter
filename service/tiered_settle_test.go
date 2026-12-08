@@ -31,7 +31,7 @@ const cacheExpr = `tier("default", p * 2 + c * 10 + cr * 0.2 + cc * 2.5 + cc1h *
 // Expression with request probes
 const probeExpr = `param("service_tier") == "fast" ? tier("fast", p * 4 + c * 20) : tier("normal", p * 2 + c * 10)`
 
-const testQuotaPerUnit = 500_000.0
+const testBillingRate = 1.0 // USD->base rate; money = USD * rate * group (8dp)
 
 func makeSnapshot(expr string, groupRatio float64, estPrompt, estCompletion int) *billingexpr.BillingSnapshot {
 	return &billingexpr.BillingSnapshot{
@@ -39,22 +39,29 @@ func makeSnapshot(expr string, groupRatio float64, estPrompt, estCompletion int)
 		ExprString:                expr,
 		ExprHash:                  billingexpr.ExprHashString(expr),
 		GroupRatio:                groupRatio,
+		BillingRate:               testBillingRate,
 		EstimatedPromptTokens:     estPrompt,
 		EstimatedCompletionTokens: estCompletion,
-		QuotaPerUnit:              testQuotaPerUnit,
 	}
 }
 
 func makeRelayInfo(expr string, groupRatio float64, estPrompt, estCompletion int) *relaycommon.RelayInfo {
 	snap := makeSnapshot(expr, groupRatio, estPrompt, estCompletion)
 	cost, trace, _ := billingexpr.RunExpr(expr, billingexpr.TokenParams{P: float64(estPrompt), C: float64(estCompletion)})
-	quotaBeforeGroup := cost / 1_000_000 * testQuotaPerUnit
-	snap.EstimatedQuotaBeforeGroup = quotaBeforeGroup
-	snap.EstimatedQuotaAfterGroup = billingexpr.QuotaRound(quotaBeforeGroup * groupRatio)
+	moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Div(decimal.NewFromInt(1_000_000)).Mul(decimal.NewFromFloat(testBillingRate)))
+	if moneyClamp != nil {
+		panic(moneyClamp)
+	}
+	moneyAfter, moneyClamp := common.MoneyFromDecimalChecked(moneyBefore.Mul(decimal.NewFromFloat(groupRatio)))
+	if moneyClamp != nil {
+		panic(moneyClamp)
+	}
+	snap.EstimatedMoneyBeforeGroup = moneyBefore
+	snap.EstimatedMoneyAfterGroup = moneyAfter
 	snap.EstimatedTier = trace.MatchedTier
 	return &relaycommon.RelayInfo{
 		TieredBillingSnapshot: snap,
-		FinalPreConsumedQuota: snap.EstimatedQuotaAfterGroup,
+		FinalPreConsumedQuota: snap.EstimatedMoneyAfterGroup,
 	}
 }
 
@@ -72,8 +79,8 @@ func TestTryTieredSettleUsesFrozenRequestInput(t *testing.T) {
 			GroupRatio:                1.0,
 			EstimatedPromptTokens:     100,
 			EstimatedCompletionTokens: 0,
-			EstimatedQuotaAfterGroup:  50,
-			QuotaPerUnit:              testQuotaPerUnit,
+			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.0001"),
+			BillingRate:               testBillingRate,
 		},
 		BillingRequestInput: &billingexpr.RequestInput{
 			Body: []byte(`{"service_tier":"fast"}`),
@@ -85,8 +92,8 @@ func TestTryTieredSettleUsesFrozenRequestInput(t *testing.T) {
 		t.Fatal("expected tiered settle to apply")
 	}
 	// fast: p*2 = 200; quota = 200 / 1M * 500K = 100
-	if quota != 100 {
-		t.Fatalf("quota = %d, want 100", quota)
+	if !quota.Equal(decimal.RequireFromString("0.0002")) {
+		t.Fatalf("money = %s, want 0.0002", quota)
 	}
 	if result == nil || result.MatchedTier != "fast" {
 		t.Fatalf("matched tier = %v, want fast", result)
@@ -95,13 +102,13 @@ func TestTryTieredSettleUsesFrozenRequestInput(t *testing.T) {
 
 func TestTryTieredSettleFallsBackToFrozenPreConsumeOnExprError(t *testing.T) {
 	relayInfo := &relaycommon.RelayInfo{
-		FinalPreConsumedQuota: 321,
+		FinalPreConsumedQuota: decimal.RequireFromString("0.000642"),
 		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
 			BillingMode:              "tiered_expr",
 			ExprString:               `invalid +-+ expr`,
 			ExprHash:                 billingexpr.ExprHashString(`invalid +-+ expr`),
 			GroupRatio:               1.0,
-			EstimatedQuotaAfterGroup: 123,
+			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.000246"),
 		},
 	}
 
@@ -109,8 +116,8 @@ func TestTryTieredSettleFallsBackToFrozenPreConsumeOnExprError(t *testing.T) {
 	if !ok {
 		t.Fatal("expected tiered settle to apply")
 	}
-	if quota != 321 {
-		t.Fatalf("quota = %d, want 321", quota)
+	if !quota.Equal(decimal.RequireFromString("0.000642")) {
+		t.Fatalf("money = %s, want 0.000642", quota)
 	}
 	if result != nil {
 		t.Fatalf("result = %#v, want nil", result)
@@ -130,11 +137,11 @@ func TestTryTieredSettle_PreConsumeMatchesPostConsume(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// p*2 + c*10 = 7000; quota = 7000 / 1M * 500K = 3500
-	if quota != 3500 {
-		t.Fatalf("quota = %d, want 3500", quota)
+	if !quota.Equal(decimal.RequireFromString("0.007")) {
+		t.Fatalf("money = %s, want 0.007", quota)
 	}
-	if quota != info.FinalPreConsumedQuota {
-		t.Fatalf("pre-consume %d != post-consume %d", info.FinalPreConsumedQuota, quota)
+	if !quota.Equal(info.FinalPreConsumedQuota) {
+		t.Fatalf("pre-consume %s != post-consume %s", info.FinalPreConsumedQuota, quota)
 	}
 }
 
@@ -149,10 +156,10 @@ func TestTryTieredSettle_PostConsumeOverPreConsume(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// p*2 + c*10 = 14000; quota = 14000 / 1M * 500K = 7000
-	if quota != 7000 {
-		t.Fatalf("quota = %d, want 7000", quota)
+	if !quota.Equal(decimal.RequireFromString("0.014")) {
+		t.Fatalf("money = %s, want 0.014", quota)
 	}
-	if quota <= preConsumed {
+	if quota.LessThanOrEqual(preConsumed) {
 		t.Fatalf("expected supplement: actual %d should > pre-consumed %d", quota, preConsumed)
 	}
 }
@@ -168,10 +175,10 @@ func TestTryTieredSettle_PostConsumeUnderPreConsume(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// p*2 + c*10 = 700; quota = 700 / 1M * 500K = 350
-	if quota != 350 {
-		t.Fatalf("quota = %d, want 350", quota)
+	if !quota.Equal(decimal.RequireFromString("0.0007")) {
+		t.Fatalf("money = %s, want 0.0007", quota)
 	}
-	if quota >= preConsumed {
+	if quota.GreaterThanOrEqual(preConsumed) {
 		t.Fatalf("expected refund: actual %d should < pre-consumed %d", quota, preConsumed)
 	}
 }
@@ -189,8 +196,8 @@ func TestTryTieredSettle_ExactBoundary(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// standard: p*1.5 + c*7.5 = 307500; quota = 307500 / 1M * 500K = 153750
-	if quota != 153750 {
-		t.Fatalf("quota = %d, want 153750", quota)
+	if !quota.Equal(decimal.RequireFromString("0.3075")) {
+		t.Fatalf("money = %s, want 0.3075", quota)
 	}
 	if result.MatchedTier != "standard" {
 		t.Fatalf("tier = %s, want standard", result.MatchedTier)
@@ -205,9 +212,9 @@ func TestTryTieredSettle_BoundaryPlusOne(t *testing.T) {
 	if !ok {
 		t.Fatal("expected tiered settle")
 	}
-	// long_context: p*3 + c*11.25 = 611253; quota = round(611253 / 1M * 500K) = 305627
-	if quota != 305627 {
-		t.Fatalf("quota = %d, want 305627", quota)
+	// long_context: p*3 + c*11.25 = 611253; money = 611253 / 1M = 0.611253 (8dp)
+	if !quota.Equal(decimal.RequireFromString("0.611253")) {
+		t.Fatalf("money = %s, want 0.611253", quota)
 	}
 	if result.MatchedTier != "long_context" {
 		t.Fatalf("tier = %s, want long_context", result.MatchedTier)
@@ -224,8 +231,8 @@ func TestTryTieredSettle_ZeroTokens(t *testing.T) {
 	if !ok {
 		t.Fatal("expected tiered settle")
 	}
-	if quota != 0 {
-		t.Fatalf("quota = %d, want 0", quota)
+	if !quota.Equal(decimal.RequireFromString("0")) {
+		t.Fatalf("money = %s, want 0", quota)
 	}
 	if result == nil {
 		t.Fatal("result should not be nil")
@@ -240,8 +247,8 @@ func TestTryTieredSettle_HugeTokens(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// p*2 + c*10 = 70000000; quota = 70000000 / 1M * 500K = 35000000
-	if quota != 35000000 {
-		t.Fatalf("quota = %d, want 35000000", quota)
+	if !quota.Equal(decimal.RequireFromString("70")) {
+		t.Fatalf("money = %s, want 70", quota)
 	}
 }
 
@@ -262,13 +269,13 @@ func TestTryTieredSettle_CacheTokensAffectSettlement(t *testing.T) {
 	}
 	// 2000 + 5000 + 2000 + 12500 + 8000 = 29500; quota = 29500 / 1M * 500K = 14750
 
-	if quota2 <= quota1 {
+	if quota2.LessThanOrEqual(quota1) {
 		t.Fatalf("cache tokens should increase quota: without=%d, with=%d", quota1, quota2)
 	}
-	if quota1 != 3500 {
+	if !quota1.Equal(decimal.RequireFromString("0.007")) {
 		t.Fatalf("no-cache quota = %d, want 3500", quota1)
 	}
-	if quota2 != 14750 {
+	if !quota2.Equal(decimal.RequireFromString("0.0295")) {
 		t.Fatalf("cache quota = %d, want 14750", quota2)
 	}
 }
@@ -288,8 +295,8 @@ func TestTryTieredSettle_RequestProbeInfluencesBilling(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// fast: p*4 + c*20 = 14000; quota = 14000 / 1M * 500K = 7000
-	if quota != 7000 {
-		t.Fatalf("quota = %d, want 7000", quota)
+	if !quota.Equal(decimal.RequireFromString("0.014")) {
+		t.Fatalf("money = %s, want 0.014", quota)
 	}
 	if result.MatchedTier != "fast" {
 		t.Fatalf("tier = %s, want fast", result.MatchedTier)
@@ -305,8 +312,8 @@ func TestTryTieredSettle_NoRequestInput_FallsBackToDefault(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// normal: p*2 + c*10 = 7000; quota = 7000 / 1M * 500K = 3500
-	if quota != 3500 {
-		t.Fatalf("quota = %d, want 3500", quota)
+	if !quota.Equal(decimal.RequireFromString("0.007")) {
+		t.Fatalf("money = %s, want 0.007", quota)
 	}
 	if result.MatchedTier != "normal" {
 		t.Fatalf("tier = %s, want normal", result.MatchedTier)
@@ -318,46 +325,46 @@ func TestTryTieredSettle_NoRequestInput_FallsBackToDefault(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 type recordingBillingSettler struct {
-	preConsumedQuota int
-	reserveTargets   []int
+	preConsumedQuota decimal.Decimal
+	reserveTargets   []decimal.Decimal
 }
 
-func (*recordingBillingSettler) Settle(int) error { return nil }
+func (*recordingBillingSettler) Settle(decimal.Decimal) error { return nil }
 
 func (*recordingBillingSettler) Refund(*gin.Context) {}
 
 func (*recordingBillingSettler) NeedsRefund() bool { return false }
 
-func (s *recordingBillingSettler) GetPreConsumedQuota() int {
+func (s *recordingBillingSettler) GetPreConsumedQuota() decimal.Decimal {
 	return s.preConsumedQuota
 }
 
-func (s *recordingBillingSettler) Reserve(targetQuota int) error {
-	s.reserveTargets = append(s.reserveTargets, targetQuota)
-	if targetQuota > s.preConsumedQuota {
-		s.preConsumedQuota = targetQuota
+func (s *recordingBillingSettler) Reserve(targetMoney decimal.Decimal) error {
+	s.reserveTargets = append(s.reserveTargets, targetMoney)
+	if targetMoney.GreaterThan(s.preConsumedQuota) {
+		s.preConsumedQuota = targetMoney
 	}
 	return nil
 }
 
-func (s *recordingBillingSettler) ReserveBeforeSubmit(targetQuota int) error {
-	return s.Reserve(targetQuota)
+func (s *recordingBillingSettler) ReserveBeforeSubmit(targetMoney decimal.Decimal) error {
+	return s.Reserve(targetMoney)
 }
 
 func TestPrepareTieredBillingForSelectedGroupUpdatesReservation(t *testing.T) {
 	const expr = `tier("base", p)`
-	billing := &recordingBillingSettler{preConsumedQuota: 50_000}
+	billing := &recordingBillingSettler{preConsumedQuota: decimal.RequireFromString("0.1")}
 	relayInfo := &relaycommon.RelayInfo{
 		Billing:               billing,
-		FinalPreConsumedQuota: 50_000,
+		FinalPreConsumedQuota: decimal.RequireFromString("0.1"),
 		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
 			BillingMode:               "tiered_expr",
 			ExprString:                expr,
 			ExprHash:                  billingexpr.ExprHashString(expr),
 			GroupRatio:                0.10,
-			EstimatedQuotaBeforeGroup: 500_000,
-			EstimatedQuotaAfterGroup:  50_000,
-			QuotaPerUnit:              testQuotaPerUnit,
+			EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
+			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.1"),
+			BillingRate:               testBillingRate,
 		},
 		PriceData: types.PriceData{
 			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.20},
@@ -365,11 +372,12 @@ func TestPrepareTieredBillingForSelectedGroupUpdatesReservation(t *testing.T) {
 	}
 
 	require.Nil(t, PrepareTieredBillingForSelectedGroup(nil, relayInfo))
-	require.Equal(t, []int{100_000}, billing.reserveTargets)
-	assert.Equal(t, 100_000, billing.preConsumedQuota)
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
+	require.Len(t, billing.reserveTargets, 1)
+	require.True(t, decimal.RequireFromString("0.2").Equal(billing.reserveTargets[0]))
+	assert.True(t, decimal.RequireFromString("0.2").Equal(billing.preConsumedQuota), "got %s want 0.2", billing.preConsumedQuota)
+	assert.True(t, decimal.RequireFromString("0.2").Equal(relayInfo.FinalPreConsumedQuota), "got %s want 0.2", relayInfo.FinalPreConsumedQuota)
 	assert.Equal(t, 0.20, relayInfo.TieredBillingSnapshot.GroupRatio)
-	assert.Equal(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+	assert.True(t, decimal.RequireFromString("0.2").Equal(relayInfo.TieredBillingSnapshot.EstimatedMoneyAfterGroup), "got %s want 0.2", relayInfo.TieredBillingSnapshot.EstimatedMoneyAfterGroup)
 }
 
 func TestPrepareTieredBillingForSelectedGroupStartsBillingAfterFreeGroup(t *testing.T) {
@@ -377,7 +385,7 @@ func TestPrepareTieredBillingForSelectedGroupStartsBillingAfterFreeGroup(t *test
 	gin.SetMode(gin.TestMode)
 
 	const userID = 700
-	seedUser(t, userID, 500_000)
+	seedUserMoney(t, userID, decimal.RequireFromString("1"))
 
 	relayInfo := &relaycommon.RelayInfo{
 		UserId:          userID,
@@ -392,8 +400,8 @@ func TestPrepareTieredBillingForSelectedGroupStartsBillingAfterFreeGroup(t *test
 			ExprString:                `tier("base", p)`,
 			ExprHash:                  billingexpr.ExprHashString(`tier("base", p)`),
 			GroupRatio:                0,
-			EstimatedQuotaBeforeGroup: 500_000,
-			QuotaPerUnit:              testQuotaPerUnit,
+			EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
+			BillingRate:               testBillingRate,
 		},
 		PriceData: types.PriceData{
 			FreeModel:      true,
@@ -406,29 +414,29 @@ func TestPrepareTieredBillingForSelectedGroupStartsBillingAfterFreeGroup(t *test
 	require.Nil(t, PrepareTieredBillingForSelectedGroup(ctx, relayInfo))
 	require.NotNil(t, relayInfo.Billing)
 	assert.False(t, relayInfo.PriceData.FreeModel, "FreeModel must be cleared after switching to a paid group")
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
+	assert.True(t, decimal.RequireFromString("0.2").Equal(relayInfo.FinalPreConsumedQuota), "got %s want 0.2", relayInfo.FinalPreConsumedQuota)
 	assert.Equal(t, 0.20, relayInfo.TieredBillingSnapshot.GroupRatio)
-	assert.Equal(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+	assert.True(t, decimal.RequireFromString("0.2").Equal(relayInfo.TieredBillingSnapshot.EstimatedMoneyAfterGroup), "got %s want 0.2", relayInfo.TieredBillingSnapshot.EstimatedMoneyAfterGroup)
 
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
-	assert.Equal(t, 400_000, userQuota)
+	assert.InDelta(t, 0.8, userQuota.InexactFloat64(), 1e-9, "got %s", userQuota)
 }
 
 func TestPrepareTieredBillingForSelectedGroupPaidToFreeKeepsFreeModelFalse(t *testing.T) {
 	const expr = `tier("base", p)`
-	billing := &recordingBillingSettler{preConsumedQuota: 50_000}
+	billing := &recordingBillingSettler{preConsumedQuota: decimal.RequireFromString("0.1")}
 	relayInfo := &relaycommon.RelayInfo{
 		Billing:               billing,
-		FinalPreConsumedQuota: 50_000,
+		FinalPreConsumedQuota: decimal.RequireFromString("0.1"),
 		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
 			BillingMode:               "tiered_expr",
 			ExprString:                expr,
 			ExprHash:                  billingexpr.ExprHashString(expr),
 			GroupRatio:                0.10,
-			EstimatedQuotaBeforeGroup: 500_000,
-			EstimatedQuotaAfterGroup:  50_000,
-			QuotaPerUnit:              testQuotaPerUnit,
+			EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
+			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.1"),
+			BillingRate:               testBillingRate,
 		},
 		PriceData: types.PriceData{
 			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0},
@@ -441,7 +449,7 @@ func TestPrepareTieredBillingForSelectedGroupPaidToFreeKeepsFreeModelFalse(t *te
 	// settlement already yields 0 for GroupRatio == 0 and the session refunds.
 	assert.False(t, relayInfo.PriceData.FreeModel)
 	assert.Empty(t, billing.reserveTargets)
-	assert.Equal(t, 50_000, relayInfo.FinalPreConsumedQuota)
+	assert.True(t, decimal.RequireFromString("0.1").Equal(relayInfo.FinalPreConsumedQuota), "got %s want 0.1", relayInfo.FinalPreConsumedQuota)
 }
 
 func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t *testing.T) {
@@ -453,20 +461,20 @@ func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t
 	// The top-up must NOT abort the request: the full delta is deducted, the
 	// uncovered 30k becomes arrears (negative balance), mirroring how
 	// settlement charges a positive delta unconditionally.
-	seedUser(t, userID, 20_000)
+	seedUserMoney(t, userID, decimal.RequireFromString("0.04"))
 
 	relayInfo := &relaycommon.RelayInfo{
 		UserId:                userID,
 		IsPlayground:          true,
-		FinalPreConsumedQuota: 50_000,
+		FinalPreConsumedQuota: decimal.RequireFromString("0.1"),
 		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
 			BillingMode:               "tiered_expr",
 			ExprString:                `tier("base", p)`,
 			ExprHash:                  billingexpr.ExprHashString(`tier("base", p)`),
 			GroupRatio:                0.10,
-			EstimatedQuotaBeforeGroup: 500_000,
-			EstimatedQuotaAfterGroup:  50_000,
-			QuotaPerUnit:              testQuotaPerUnit,
+			EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
+			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.1"),
+			BillingRate:               testBillingRate,
 		},
 		PriceData: types.PriceData{
 			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.20},
@@ -474,34 +482,34 @@ func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t
 	}
 	session := &BillingSession{
 		relayInfo:        relayInfo,
-		funding:          &WalletFunding{userId: userID, consumed: 50_000},
-		preConsumedQuota: 50_000,
+		funding:          &WalletFunding{userId: userID, consumed: decimal.RequireFromString("0.1")},
+		preConsumedQuota: decimal.RequireFromString("0.1"),
 	}
 	relayInfo.Billing = session
 
 	require.Nil(t, PrepareTieredBillingForSelectedGroup(nil, relayInfo))
 
 	// Full reservation recorded; wallet charged the full delta into arrears.
-	assert.Equal(t, 100_000, session.GetPreConsumedQuota())
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
-	assert.Equal(t, 100_000, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+	assert.True(t, decimal.RequireFromString("0.2").Equal(session.GetPreConsumedQuota()), "got %s want 0.2", session.GetPreConsumedQuota())
+	assert.True(t, decimal.RequireFromString("0.2").Equal(relayInfo.FinalPreConsumedQuota), "got %s want 0.2", relayInfo.FinalPreConsumedQuota)
+	assert.True(t, decimal.RequireFromString("0.2").Equal(relayInfo.TieredBillingSnapshot.EstimatedMoneyAfterGroup), "got %s want 0.2", relayInfo.TieredBillingSnapshot.EstimatedMoneyAfterGroup)
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
-	assert.Equal(t, -30_000, userQuota)
+	assert.InDelta(t, -0.06, userQuota.InexactFloat64(), 1e-9, "got %s", userQuota)
 
 	// Settlement still reconciles against the full reservation: actual 80k
 	// refunds the 20k over-reserve, landing at seed - (actual - initial) = -10k.
-	require.NoError(t, session.Settle(80_000))
+	require.NoError(t, session.Settle(decimal.RequireFromString("0.16")))
 	userQuota, err = model.GetUserQuota(userID, false)
 	require.NoError(t, err)
-	assert.Equal(t, -10_000, userQuota)
+	assert.InDelta(t, -0.02, userQuota.InexactFloat64(), 1e-9, "got %s", userQuota)
 }
 
 func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
 	truncate(t)
 
 	const userID = 702
-	seedUser(t, userID, 500_000)
+	seedUserMoney(t, userID, decimal.RequireFromString("1"))
 
 	relayInfo := &relaycommon.RelayInfo{
 		UserId:       userID,
@@ -509,17 +517,17 @@ func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
 	}
 	session := &BillingSession{
 		relayInfo:        relayInfo,
-		funding:          &WalletFunding{userId: userID, consumed: 50_000},
-		preConsumedQuota: 50_000,
+		funding:          &WalletFunding{userId: userID, consumed: decimal.RequireFromString("0.1")},
+		preConsumedQuota: decimal.RequireFromString("0.1"),
 	}
 
-	require.NoError(t, session.Reserve(100_000))
+	require.NoError(t, session.Reserve(decimal.RequireFromString("0.2")))
 
-	assert.Equal(t, 100_000, session.GetPreConsumedQuota())
-	assert.Equal(t, 100_000, relayInfo.FinalPreConsumedQuota)
+	assert.True(t, decimal.RequireFromString("0.2").Equal(session.GetPreConsumedQuota()), "got %s want 0.2", session.GetPreConsumedQuota())
+	assert.True(t, decimal.RequireFromString("0.2").Equal(relayInfo.FinalPreConsumedQuota), "got %s want 0.2", relayInfo.FinalPreConsumedQuota)
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
-	assert.Equal(t, 450_000, userQuota)
+	assert.InDelta(t, 0.9, userQuota.InexactFloat64(), 1e-9, "got %s", userQuota)
 }
 
 func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {
@@ -536,16 +544,16 @@ func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			relayInfo := &relaycommon.RelayInfo{
-				Billing:               &recordingBillingSettler{preConsumedQuota: 50_000},
-				FinalPreConsumedQuota: 50_000,
+				Billing:               &recordingBillingSettler{preConsumedQuota: decimal.RequireFromString("0.1")},
+				FinalPreConsumedQuota: decimal.RequireFromString("0.1"),
 				TieredBillingSnapshot: &billingexpr.BillingSnapshot{
 					BillingMode:               "tiered_expr",
 					ExprString:                expr,
 					ExprHash:                  billingexpr.ExprHashString(expr),
 					GroupRatio:                0.10,
-					EstimatedQuotaBeforeGroup: 500_000,
-					EstimatedQuotaAfterGroup:  50_000,
-					QuotaPerUnit:              testQuotaPerUnit,
+					EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
+					EstimatedMoneyAfterGroup: decimal.RequireFromString("0.1"),
+					BillingRate:               testBillingRate,
 				},
 				PriceData: types.PriceData{
 					GroupRatioInfo: types.GroupRatioInfo{GroupRatio: tt.finalGroupRatio},
@@ -553,13 +561,14 @@ func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {
 			}
 
 			require.Nil(t, PrepareTieredBillingForSelectedGroup(nil, relayInfo))
-			ok, quota, result := TryTieredSettle(relayInfo, billingexpr.TokenParams{P: 1_000_000})
+			ok, money, result := TryTieredSettle(relayInfo, billingexpr.TokenParams{P: 1_000_000})
 
 			require.True(t, ok)
 			require.NotNil(t, result)
-			assert.Equal(t, tt.wantQuota, quota)
+			wantMoney := legacyQuotaUnitsToMoneyForTest(t, tt.wantQuota)
+			assert.True(t, wantMoney.Equal(money), "money = %s want %s", money, wantMoney)
 			assert.Equal(t, tt.finalGroupRatio, relayInfo.TieredBillingSnapshot.GroupRatio)
-			assert.Equal(t, tt.wantQuota, relayInfo.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+			assert.True(t, wantMoney.Equal(relayInfo.TieredBillingSnapshot.EstimatedMoneyAfterGroup), "money = %s", relayInfo.TieredBillingSnapshot.EstimatedMoneyAfterGroup)
 		})
 	}
 }
@@ -572,8 +581,8 @@ func TestTryTieredSettle_GroupRatioScaling(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// exprCost = 7000, quotaBeforeGroup = 3500, afterGroup = round(3500 * 1.5) = 5250
-	if quota != 5250 {
-		t.Fatalf("quota = %d, want 5250", quota)
+	if !quota.Equal(decimal.RequireFromString("0.0105")) {
+		t.Fatalf("money = %s, want 0.0105", quota)
 	}
 }
 
@@ -584,7 +593,7 @@ func TestTryTieredSettle_GroupRatioZero(t *testing.T) {
 	if !ok {
 		t.Fatal("expected tiered settle")
 	}
-	if quota != 0 {
+	if !quota.Equal(decimal.RequireFromString("0")) {
 		t.Fatalf("quota = %d, want 0 (group ratio = 0)", quota)
 	}
 }
@@ -640,15 +649,15 @@ func TestTryTieredSettle_RatioMode_EmptyBillingMode(t *testing.T) {
 // Fallback tests
 // ---------------------------------------------------------------------------
 
-func TestTryTieredSettle_ErrorFallbackToEstimatedQuotaAfterGroup(t *testing.T) {
+func TestTryTieredSettle_ErrorFallbackToEstimatedMoneyAfterGroup(t *testing.T) {
 	info := &relaycommon.RelayInfo{
-		FinalPreConsumedQuota: 0,
+		FinalPreConsumedQuota: decimal.RequireFromString("0"),
 		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
 			BillingMode:              "tiered_expr",
 			ExprString:               `invalid expr!!!`,
 			ExprHash:                 billingexpr.ExprHashString(`invalid expr!!!`),
 			GroupRatio:               1.0,
-			EstimatedQuotaAfterGroup: 999,
+			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.001998"),
 		},
 	}
 
@@ -656,9 +665,9 @@ func TestTryTieredSettle_ErrorFallbackToEstimatedQuotaAfterGroup(t *testing.T) {
 	if !ok {
 		t.Fatal("expected tiered settle to apply")
 	}
-	// FinalPreConsumedQuota is 0, should fall back to EstimatedQuotaAfterGroup
-	if quota != 999 {
-		t.Fatalf("quota = %d, want 999", quota)
+	// FinalPreConsumedQuota is 0, should fall back to EstimatedMoneyAfterGroup
+	if !quota.Equal(decimal.RequireFromString("0.001998")) {
+		t.Fatalf("money = %s, want 0.001998", quota)
 	}
 	if result != nil {
 		t.Fatal("result should be nil on error fallback")
@@ -669,11 +678,23 @@ func TestTryTieredSettle_ErrorFallbackToEstimatedQuotaAfterGroup(t *testing.T) {
 // BuildTieredTokenParams: token normalization and ratio parity tests
 // ---------------------------------------------------------------------------
 
-func tieredQuota(exprStr string, usage *dto.Usage, isClaudeSemantic bool, groupRatio float64) float64 {
+func tieredMoney(exprStr string, usage *dto.Usage, isClaudeSemantic bool, groupRatio float64) decimal.Decimal {
 	usedVars := billingexpr.UsedVars(exprStr)
 	params := BuildTieredTokenParams(usage, isClaudeSemantic, usedVars)
 	cost, _, _ := billingexpr.RunExpr(exprStr, params)
-	return cost / 1_000_000 * testQuotaPerUnit * groupRatio
+	money, clamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Div(decimal.NewFromInt(1_000_000)).Mul(decimal.NewFromFloat(testBillingRate)).Mul(decimal.NewFromFloat(groupRatio)))
+	if clamp != nil {
+		panic(clamp)
+	}
+	return money
+}
+
+func tieredQuota(exprStr string, usage *dto.Usage, isClaudeSemantic bool, groupRatio float64) float64 {
+	// Historical migration one-time helper: quota units for token-normalization parity.
+	// New code uses tieredMoney (USD * rate * group, 8dp).
+	money := tieredMoney(exprStr, usage, isClaudeSemantic, groupRatio)
+	f, _ := money.Mul(decimal.NewFromInt(500000)).Float64()
+	return f
 }
 
 func ratioQuota(usage *dto.Usage, isClaudeSemantic bool, modelRatio, completionRatio, cacheRatio, imageRatio, groupRatio float64) float64 {
@@ -761,24 +782,25 @@ func TestBuildTieredTokenParams_GPT_WithImage(t *testing.T) {
 }
 
 func TestImageCacheBilling(t *testing.T) {
+	// Single-track: money = USD * BillingRate * GroupRatio (8dp, deterministic table).
 	const expression = `tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)`
 	for _, tc := range []struct {
 		name              string
 		details           *dto.CachedTokenDetails
 		expression        string
 		p, cr, img, imgCR float64
-		quota             int
+		wantMoney         string
 	}{
-		{"mixed cache", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200), TextTokens: common.GetPointer(100)}, expression, 300, 100, 400, 200, 4113},
-		{"explicit free image cache price", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200)}, `tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 0 + c * 30)`, 300, 100, 400, 200, 3913},
-		{"explicit zero", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(0)}, expression, 100, 300, 600, 0, 4338},
-		{"missing breakdown", nil, expression, 100, 300, 600, 0, 4338},
-		{"missing image modality", &dto.CachedTokenDetails{TextTokens: common.GetPointer(100)}, expression, 100, 300, 600, 0, 4338},
-		{"negative image count", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(-1)}, expression, 100, 300, 600, 0, 4338},
-		{"image count exceeds cache", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(301)}, expression, 100, 300, 600, 0, 4338},
-		{"modality sum exceeds cache", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200), TextTokens: common.GetPointer(101)}, expression, 100, 300, 600, 0, 4338},
-		{"old expression unchanged", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200)}, `p * 5 + cr * 1.25 + img * 8 + c * 30`, 100, 300, 600, 0, 4338},
-		{"only image cache separately priced", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200)}, `p * 5 + img_cr * 2 + c * 30`, 800, 100, 400, 200, 3700},
+		{"mixed cache", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200), TextTokens: common.GetPointer(100)}, expression, 300, 100, 400, 200, "0.008225"},
+		{"explicit free image cache price", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200)}, `tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 0 + c * 30)`, 300, 100, 400, 200, "0.007825"},
+		{"explicit zero", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(0)}, expression, 100, 300, 600, 0, "0.008675"},
+		{"missing breakdown", nil, expression, 100, 300, 600, 0, "0.008675"},
+		{"missing image modality", &dto.CachedTokenDetails{TextTokens: common.GetPointer(100)}, expression, 100, 300, 600, 0, "0.008675"},
+		{"negative image count", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(-1)}, expression, 100, 300, 600, 0, "0.008675"},
+		{"image count exceeds cache", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(301)}, expression, 100, 300, 600, 0, "0.008675"},
+		{"modality sum exceeds cache", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200), TextTokens: common.GetPointer(101)}, expression, 100, 300, 600, 0, "0.008675"},
+		{"old expression unchanged", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200)}, `p * 5 + cr * 1.25 + img * 8 + c * 30`, 100, 300, 600, 0, "0.008675"},
+		{"only image cache separately priced", &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200)}, `p * 5 + img_cr * 2 + c * 30`, 800, 100, 400, 200, "0.0074"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			usage := &dto.Usage{PromptTokens: 1000, CompletionTokens: 100,
@@ -791,7 +813,9 @@ func TestImageCacheBilling(t *testing.T) {
 			assert.Equal(t, float64(1000), params.Len)
 			result, err := billingexpr.ComputeTieredQuota(makeSnapshot(tc.expression, 1, 1000, 100), params)
 			require.NoError(t, err)
-			assert.Equal(t, tc.quota, result.ActualQuotaAfterGroup)
+			want := decimal.RequireFromString(tc.wantMoney)
+			assert.True(t, want.Equal(result.ActualMoneyAfterGroup), "money = %s want %s", result.ActualMoneyAfterGroup, want)
+			require.Nil(t, result.MoneyClamp)
 		})
 	}
 }

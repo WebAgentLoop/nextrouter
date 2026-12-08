@@ -18,66 +18,18 @@ For commercial licensing, please contact support@quantumnous.com
 */
 /**
  * ============================================================================
- * Currency Formatting Library
+ * Currency Formatting Library (Phase 4b: base money only)
  * ============================================================================
  *
- * This module provides currency formatting utilities that handle the conversion
- * between system USD amounts, local currency, and token displays based on
- * admin-configured settings.
+ * Ledger is single-track base money (`decimal(24,8)`). Balances, prices and
+ * logs are already base money (`money = USD * BillingRate * GroupRatio`).
+ * Display is `<baseCurrencySymbol><amount>` with 8dp trim; no
+ * `/500000` conversion, no TOKENS/CNY/CUSTOM branches.
  *
- * ## Key Concepts
- *
- * 1. **System USD**: Internal currency unit used throughout the system (e.g., 10 USD)
- * 2. **Local Currency**: Admin-configured display currency (e.g., CNY, custom currency)
- * 3. **Exchange Rate (usdExchangeRate)**: Conversion rate from USD to local currency
- *    - Example: usdExchangeRate = 7 means 1 USD = 7 CNY
- * 4. **Recharge Price (priceRatio)**: Cost in local currency to purchase 1 system USD
- *    - Example: priceRatio = 5 means user pays 5 CNY to get 1 USD credit
- * 5. **Tokens**: Alternative display unit (e.g., 500,000 tokens = 1 USD)
- *
- * ## When to Use Each Function
- *
- * - `formatCurrencyFromUSD()`: Use for quota/balance display (stored as USD, converted for display)
- * - `formatBillingCurrencyFromUSD()`: Use for billing/pricing displays (never shows tokens)
- * - `formatLocalCurrencyAmount()`: Use for payment amounts already in local currency
- * - `formatQuotaWithCurrency()`: Use for raw quota values (converts to USD first)
- *
- * ## Example Scenario
- *
- * Admin Configuration:
- * - quotaDisplayType: 'CNY'
- * - usdExchangeRate: 7 (1 USD = 7 CNY)
- * - priceRatio: 5 (5 CNY per 1 USD credit)
- * - quotaPerUnit: 500000 (tokens per USD)
- *
- * User Flow:
- * 1. Recharge option: 10 USD
- *    - Display: formatCurrencyFromUSD(10) → "¥70"
- * 2. Payment amount: 10 × 5 = 50 (already in CNY)
- *    - Display: formatLocalCurrencyAmount(50) → "¥50"
- * 3. User receives: 10 USD credit
- *    - Balance display: formatCurrencyFromUSD(10) → "¥70"
- *
- * ## Quick Reference Guide
- *
- * | Scenario | Input Type | Function to Use | Why |
- * |----------|-----------|-----------------|-----|
- * | User balance display | USD (from DB) | `formatCurrencyFromUSD()` | Needs conversion to display currency |
- * | Recharge option button | USD | `formatCurrencyFromUSD()` | Needs conversion to local currency |
- * | Payment confirmation | Already local currency | `formatLocalCurrencyAmount()` | Already converted via priceRatio |
- * | Billing history Amount | USD (from DB) | `formatCurrencyFromUSD()` | Historical USD needs conversion |
- * | Billing history Payment | Local currency | `formatNumber()` | Just show number, no symbol |
- * | Model pricing | USD | `formatBillingCurrencyFromUSD()` | Never show as tokens |
- * | Raw quota from API | Tokens | `formatQuotaWithCurrency()` | Convert tokens → USD → display |
- *
- * ## Critical Rules
- *
- * 1. **Never double-convert**: If you multiply by exchangeRate, use formatLocalCurrencyAmount()
- * 2. **Database USD values**: Always use formatCurrencyFromUSD() for amounts stored as USD
- * 3. **Payment amounts**: Always use formatLocalCurrencyAmount() for priceRatio-calculated values
- * 4. **Billing displays**: Use formatBillingCurrencyFromUSD() to avoid token display
- * 5. **Effective exchange rate**: When quotaDisplayType is 'USD', use rate of 1 regardless of config
+ * Group and recharge ratios stay pure discount coefficients
+ * (actual = base * group ratio, credited = paid * top-up ratio).
  */
+import { toIntlLocale } from '@/i18n/languages'
 import {
   useSystemConfigStore,
   DEFAULT_CURRENCY_CONFIG,
@@ -99,7 +51,7 @@ export interface CurrencyFormatOptions {
    * "$280K" in en). The currency symbol is preserved.
    */
   compact?: boolean
-  /** Whether to include the currency/custom symbol. Token displays are unchanged. */
+  /** Whether to include the base currency symbol. */
   showSymbol?: boolean
   /** Locale used for number formatting (defaults to the runtime locale) */
   locale?: Intl.LocalesArgument | undefined
@@ -111,24 +63,6 @@ type ResolvedCurrencyFormatOptions = Omit<
 > & {
   locale: Intl.LocalesArgument | undefined
 }
-
-type DisplayMeta =
-  | {
-      kind: 'currency'
-      symbol: string
-      currencyCode: string
-      exchangeRate: number
-    }
-  | {
-      kind: 'custom'
-      symbol: string
-      exchangeRate: number
-    }
-  | {
-      kind: 'tokens'
-      /** Number of tokens per USD */
-      quotaPerUnit: number
-    }
 
 const DEFAULT_FORMAT_OPTIONS: ResolvedCurrencyFormatOptions = {
   digitsLarge: 2,
@@ -162,76 +96,45 @@ export function parseCurrencyDisplayType(
 function getConfig(): CurrencyConfig {
   const { config } = useSystemConfigStore.getState()
   const currency = config?.currency ?? DEFAULT_CURRENCY_CONFIG
+  const billingRate =
+    typeof currency?.billingRate === 'number' &&
+    Number.isFinite(currency.billingRate) &&
+    currency.billingRate > 0
+      ? currency.billingRate
+      : DEFAULT_CURRENCY_CONFIG.billingRate
   return {
     ...DEFAULT_CURRENCY_CONFIG,
     ...currency,
-    quotaPerUnit:
-      currency?.quotaPerUnit && currency.quotaPerUnit > 0
-        ? currency.quotaPerUnit
-        : DEFAULT_CURRENCY_CONFIG.quotaPerUnit,
-    usdExchangeRate:
-      currency?.usdExchangeRate && currency.usdExchangeRate > 0
-        ? currency.usdExchangeRate
-        : DEFAULT_CURRENCY_CONFIG.usdExchangeRate,
-    customCurrencyExchangeRate:
-      currency?.customCurrencyExchangeRate &&
-      currency.customCurrencyExchangeRate > 0
-        ? currency.customCurrencyExchangeRate
-        : DEFAULT_CURRENCY_CONFIG.customCurrencyExchangeRate,
-    customCurrencySymbol:
-      currency?.customCurrencySymbol?.trim() ||
-      DEFAULT_CURRENCY_CONFIG.customCurrencySymbol,
+    baseCurrencySymbol:
+      currency?.baseCurrencySymbol?.trim() ||
+      DEFAULT_CURRENCY_CONFIG.baseCurrencySymbol,
+    billingRate,
   }
 }
 
-function getDisplayMeta(config: CurrencyConfig): DisplayMeta {
-  switch (config.quotaDisplayType) {
-    case 'CNY':
-      return {
-        kind: 'currency',
-        symbol: '¥',
-        currencyCode: 'CNY',
-        exchangeRate: config.usdExchangeRate,
-      }
-    case 'CUSTOM':
-      return {
-        kind: 'custom',
-        symbol: config.customCurrencySymbol,
-        exchangeRate: config.customCurrencyExchangeRate,
-      }
-    case 'TOKENS':
-      return {
-        kind: 'tokens',
-        quotaPerUnit: config.quotaPerUnit,
-      }
-    case 'USD':
-    default:
-      return {
-        kind: 'currency',
-        symbol: '$',
-        currencyCode: 'USD',
-        exchangeRate: 1,
-      }
+function resolveLocale(
+  locale: Intl.LocalesArgument | undefined
+): Intl.LocalesArgument | undefined {
+  if (typeof locale === 'string') {
+    return toIntlLocale(locale)
   }
-}
-
-function getBillingDisplayMeta(config: CurrencyConfig): DisplayMeta {
-  const meta = getDisplayMeta(config)
-  if (meta.kind === 'tokens') {
-    return {
-      kind: 'currency',
-      symbol: '$',
-      currencyCode: 'USD',
-      exchangeRate: 1,
-    }
+  if (Array.isArray(locale)) {
+    const converted = locale
+      .map((item) =>
+        typeof item === 'string' ? toIntlLocale(item) : undefined
+      )
+      .filter((item): item is string => typeof item === 'string')
+    return converted.length > 0 ? converted : undefined
   }
-  return meta
+  return locale
 }
 
 function mergeOptions(
   options?: CurrencyFormatOptions
 ): ResolvedCurrencyFormatOptions {
-  if (!options) return DEFAULT_FORMAT_OPTIONS
+  if (!options) {
+    return { ...DEFAULT_FORMAT_OPTIONS, locale: undefined }
+  }
   return {
     digitsLarge: options.digitsLarge ?? DEFAULT_FORMAT_OPTIONS.digitsLarge,
     digitsSmall: options.digitsSmall ?? DEFAULT_FORMAT_OPTIONS.digitsSmall,
@@ -240,7 +143,9 @@ function mergeOptions(
       options.minimumNonZero ?? DEFAULT_FORMAT_OPTIONS.minimumNonZero,
     compact: options.compact ?? DEFAULT_FORMAT_OPTIONS.compact,
     showSymbol: options.showSymbol ?? DEFAULT_FORMAT_OPTIONS.showSymbol,
-    locale: options.locale ?? DEFAULT_FORMAT_OPTIONS.locale,
+    locale: resolveLocale(
+      options.locale ?? DEFAULT_FORMAT_OPTIONS.locale
+    ),
   }
 }
 
@@ -266,144 +171,82 @@ function removeTrailingZeros(str: string): string {
   return str.replace(/(\.[0-9]*?)0+$/, '$1').replace(/\.$/, '')
 }
 
-function formatNumberWithSuffix(
-  value: number,
-  digitsLarge: number,
-  digitsSmall: number,
-  abbreviate: boolean
-): string {
-  const abs = Math.abs(value)
-  if (abbreviate && abs >= 1000) {
-    const result = value / 1000
-    return `${removeTrailingZeros(result.toFixed(1))}k`
-  }
-
-  const digits = getFractionDigits(value, digitsLarge, digitsSmall)
-  return removeTrailingZeros(value.toFixed(digits))
-}
-
-function adjustForMinimum(
-  value: number,
-  digits: number,
-  minimumNonZero: number
-): number {
-  if (value === 0) return value
-
-  const threshold = minimumNonZero > 0 ? minimumNonZero : Math.pow(10, -digits)
-  const abs = Math.abs(value)
-  if (abs > 0 && abs < threshold) {
-    return value > 0 ? threshold : -threshold
-  }
-  return value
-}
-
-function formatCurrencyValue(
-  value: number,
-  options: ResolvedCurrencyFormatOptions,
-  meta: DisplayMeta
-): string {
-  if (meta.kind === 'tokens') {
-    if (options.compact) {
-      return new Intl.NumberFormat(options.locale, {
-        notation: 'compact',
-        maximumFractionDigits: 1,
-      }).format(value)
-    }
-    return formatNumberWithSuffix(
-      value,
-      options.digitsLarge,
-      options.digitsSmall,
-      options.abbreviate
-    )
-  }
-
-  const digits = getFractionDigits(
-    value,
-    options.digitsLarge,
-    options.digitsSmall
-  )
-  const adjustedValue = adjustForMinimum(value, digits, options.minimumNonZero)
-
-  if (meta.kind === 'currency') {
-    if (!options.showSymbol) {
-      return new Intl.NumberFormat(options.locale, {
-        notation: options.compact ? 'compact' : 'standard',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: options.compact ? 1 : digits,
-      }).format(adjustedValue)
-    }
-
-    const formatted = new Intl.NumberFormat(options.locale, {
-      style: 'currency',
-      currency: meta.currencyCode,
-      currencyDisplay: 'narrowSymbol',
-      notation: options.compact ? 'compact' : 'standard',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: options.compact ? 1 : digits,
-    }).format(adjustedValue)
-    return formatted
-  }
-
-  const decimal = new Intl.NumberFormat(options.locale, {
-    notation: options.compact ? 'compact' : 'standard',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: options.compact ? 1 : digits,
-  }).format(adjustedValue)
-
-  return options.showSymbol ? `${meta.symbol} ${decimal}` : decimal
-}
-
 /**
- * Get the current currency configuration and display metadata.
+ * Get the current currency configuration.
  *
- * @returns Object containing config and display metadata
- *
- * @internal
- * This is primarily for internal use. Most consumers should use the
- * higher-level formatting functions instead.
+ * Phase 4b returns base-money config only; legacy quota-display keys are
+ * ignored. Kept as an object for call-site stability.
  */
 export function getCurrencyDisplay() {
   const config = getConfig()
-  const meta = getDisplayMeta(config)
-  return { config, meta }
+  return { config }
 }
 
 /**
- * Format a USD amount according to the admin-configured display settings.
+ * Format a base-currency money amount directly with 8dp trim + symbol prefix.
  *
- * This is the PRIMARY function for displaying quota/balance/credit amounts
- * that are stored in the system as USD values.
+ * Ledger display: balances and prices are already base money
+ * (`money = USD * BillingRate * GroupRatio`), so no conversion happens here.
+ * The value is rounded to 8 decimals then trailing zeros are stripped
+ * (`10` → `$10`, `10.10000000` → `$10.1`).
  *
- * @param amountUSD - Amount in system USD units (e.g., user balance, quota)
+ * @param amount - Base-currency amount (e.g. user `money`, `used_money`)
+ * @param symbol - Display symbol; defaults to configured `baseCurrencySymbol`
+ * @param options - Optional formatting (only `showSymbol`/`locale` apply)
+ * @returns Symbol-prefixed trimmed amount, `-` for null/NaN
+ */
+export function formatMoneyDirect(
+  amount: number | null | undefined,
+  symbol?: string | null,
+  options?: CurrencyFormatOptions
+): string {
+  if (amount == null || Number.isNaN(amount)) return '-'
+  if (!Number.isFinite(amount)) return '-'
+
+  const config = getConfig()
+  const displaySymbol =
+    typeof symbol === 'string' && symbol.trim() !== ''
+      ? symbol
+      : (config.baseCurrencySymbol?.trim() || '$')
+  const merged = mergeOptions(options)
+  if (merged.showSymbol === false) {
+    return formatMoneyNumber(Math.abs(amount), merged.locale, amount < 0)
+  }
+
+  const sign = amount < 0 ? '-' : ''
+  return `${sign}${displaySymbol}${formatMoneyNumber(Math.abs(amount), merged.locale, false)}`
+}
+
+function formatMoneyNumber(
+  absAmount: number,
+  locale: Intl.LocalesArgument | undefined,
+  negative: boolean
+): string {
+  // Round to ledger precision (8dp) then strip trailing zeros.
+  const fixed = absAmount.toFixed(8)
+  const trimmed = removeTrailingZeros(fixed)
+  const [intPart, decPart] = trimmed.split('.')
+  let groupedInt = intPart
+  try {
+    groupedInt = new Intl.NumberFormat(locale, {
+      useGrouping: true,
+      maximumFractionDigits: 0,
+    }).format(Number(intPart))
+  } catch {
+    groupedInt = intPart
+  }
+  const number = decPart ? `${groupedInt}.${decPart}` : groupedInt
+  return negative ? `-${number}` : number
+}
+
+/**
+ * Format a USD amount as base-currency money (`amount * BillingRate`).
+ *
+ * For already-computed base money prefer `formatMoneyDirect`.
+ *
+ * @param amountUSD - Amount in USD units (e.g. model base price in USD)
  * @param options - Optional formatting configuration
- * @returns Formatted string with currency symbol or token count
- *
- * @example
- * // With quotaDisplayType: 'USD'
- * formatCurrencyFromUSD(10) → "$10"
- *
- * @example
- * // With quotaDisplayType: 'CNY', usdExchangeRate: 7
- * formatCurrencyFromUSD(10) → "¥70"
- *
- * @example
- * // With quotaDisplayType: 'TOKENS', quotaPerUnit: 500000
- * formatCurrencyFromUSD(10) → "5,000,000"
- *
- * @example
- * // With quotaDisplayType: 'CUSTOM', customCurrencySymbol: '€', customCurrencyExchangeRate: 0.9
- * formatCurrencyFromUSD(10) → "€9"
- *
- * @remarks
- * Use this function for:
- * - User balance/quota display
- * - Recharge option amounts (before exchange rate applied)
- * - Transaction amounts in billing history
- * - Any value stored in database as USD
- *
- * DO NOT use for:
- * - Payment amounts already converted via priceRatio → use formatLocalCurrencyAmount()
- * - Raw token values → use formatQuotaWithCurrency()
+ * @returns Symbol-prefixed base money string
  */
 export function formatCurrencyFromUSD(
   amountUSD: number | null | undefined,
@@ -411,289 +254,114 @@ export function formatCurrencyFromUSD(
 ): string {
   if (amountUSD == null || Number.isNaN(amountUSD)) return '-'
 
-  const { config, meta } = getCurrencyDisplay()
-  const merged = mergeOptions(options)
-
-  if (meta.kind === 'tokens') {
-    const tokens = amountUSD * config.quotaPerUnit
-    if (merged.compact) {
-      return new Intl.NumberFormat(merged.locale, {
-        notation: 'compact',
-        maximumFractionDigits: 1,
-      }).format(tokens)
-    }
-    return formatNumberWithSuffix(
-      tokens,
-      0,
-      merged.digitsSmall,
-      merged.abbreviate
-    )
-  }
-
-  const value =
-    meta.kind === 'currency'
-      ? amountUSD * meta.exchangeRate
-      : amountUSD * meta.exchangeRate
-
-  return formatCurrencyValue(value, merged, meta)
+  const config = getConfig()
+  const rate =
+    typeof config.billingRate === 'number' &&
+    Number.isFinite(config.billingRate) &&
+    config.billingRate > 0
+      ? config.billingRate
+      : 1
+  return formatMoneyDirect(amountUSD * rate, config.baseCurrencySymbol, options)
 }
 
 /**
- * Format USD amounts for billing/payment contexts (never shows tokens).
+ * Format USD amounts for billing/payment contexts.
  *
- * Similar to formatCurrencyFromUSD, but NEVER displays in token units.
- * Always shows real currency values (USD, CNY, etc.) even when the system
- * is configured to display quotas as tokens elsewhere.
+ * Phase 4b alias of `formatCurrencyFromUSD`: base money direct display.
  *
- * @param amountUSD - Amount in system USD units
+ * @param amountUSD - Amount in USD units
  * @param options - Optional formatting configuration
- * @returns Formatted string with currency symbol (never tokens)
- *
- * @example
- * // With quotaDisplayType: 'TOKENS' - still shows currency
- * formatBillingCurrencyFromUSD(10) → "$10"  (not "5,000,000 tokens")
- *
- * @example
- * // With quotaDisplayType: 'CNY', usdExchangeRate: 7
- * formatBillingCurrencyFromUSD(10) → "¥70"
- *
- * @remarks
- * Use this function for:
- * - Model pricing displays
- * - API usage costs
- * - Billing/invoice amounts
- * - Any monetary value where tokens don't make sense
- *
- * DO NOT use for:
- * - User balance/quota → use formatCurrencyFromUSD()
- * - Payment amounts already in local currency → use formatLocalCurrencyAmount()
+ * @returns Base money string
  */
 export function formatBillingCurrencyFromUSD(
   amountUSD: number | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
   if (amountUSD == null || Number.isNaN(amountUSD)) return '-'
-
-  const { config } = getCurrencyDisplay()
-  const meta = getBillingDisplayMeta(config)
-  const merged = mergeOptions(options)
-  const value =
-    meta.kind === 'currency' || meta.kind === 'custom'
-      ? amountUSD * meta.exchangeRate
-      : amountUSD
-
-  return formatCurrencyValue(value, merged, meta)
+  const config = getConfig()
+  const rate =
+    typeof config.billingRate === 'number' &&
+    Number.isFinite(config.billingRate) &&
+    config.billingRate > 0
+      ? config.billingRate
+      : 1
+  return formatMoneyDirect(amountUSD * rate, config.baseCurrencySymbol, options)
 }
 
 /**
- * Format raw quota values (token units) to display currency.
+ * Format a quota/money pair to base-currency display.
  *
- * Converts raw quota/token amounts to USD first, then formats according
- * to display settings. Use when you have quota in token units (e.g., 5000000)
- * and need to display it as currency (e.g., "$10").
+ * Phase 4b: quotas are base money (`decimal(24,8)`). Prefers the new `money`
+ * field; otherwise treats `quota` as money directly with no bridge.
  *
- * @param quota - Raw quota amount in token units (e.g., 5000000)
+ * @param quota - Base money value (legacy name kept for call-site stability)
  * @param options - Optional formatting configuration
- * @returns Formatted string with currency symbol or token count
- *
- * @example
- * // With quotaPerUnit: 500000, quotaDisplayType: 'USD'
- * formatQuotaWithCurrency(5000000) → "$10"
- *
- * @example
- * // With quotaPerUnit: 500000, quotaDisplayType: 'CNY', usdExchangeRate: 7
- * formatQuotaWithCurrency(5000000) → "¥70"
- *
- * @remarks
- * Use this function for:
- * - Raw quota values from database (stored as tokens)
- * - When you need to convert tokens → USD → display currency
- *
- * DO NOT use for:
- * - Values already in USD → use formatCurrencyFromUSD()
- * - Payment amounts → use formatLocalCurrencyAmount()
+ * @param money - New base money when the API provides it; wins over quota
+ * @returns Base money string
  */
 export function formatQuotaWithCurrency(
   quota: number | null | undefined,
-  options?: CurrencyFormatOptions
+  options?: CurrencyFormatOptions,
+  money?: number | null | undefined
 ): string {
-  if (quota == null || Number.isNaN(quota)) return '-'
-
-  const { config } = getCurrencyDisplay()
-  const amountUSD = quota / config.quotaPerUnit
-  return formatCurrencyFromUSD(amountUSD, options)
-}
-
-/**
- * Convert a topup amount to its USD equivalent.
- *
- * Topup amounts have different units depending on the display type:
- * - USD/CNY/CUSTOM: the value is already in USD (e.g., 10)
- * - TOKENS: the value is a raw token count (e.g., 500000) and must be
- *   divided by `quotaPerUnit` to obtain USD — matching the backend's
- *   `getPayMoney` / `getWaffoPancakePayMoney` token normalization.
- *
- * @param amount - Topup amount as entered by the user
- * @returns USD equivalent
- */
-export function topupAmountToUSD(amount: number): number {
-  const { config, meta } = getCurrencyDisplay()
-  if (meta.kind === 'tokens' && config.quotaPerUnit > 0) {
-    return amount / config.quotaPerUnit
+  if (
+    typeof money === 'number' &&
+    Number.isFinite(money)
+  ) {
+    return formatMoneyDirect(money, undefined, options)
   }
-  return amount
-}
+  if (quota == null || Number.isNaN(quota)) return '-'
+  if (!Number.isFinite(quota)) return '-'
 
-/**
- * Format the "credits received" display for a topup amount.
- *
- * Wraps `formatCurrencyFromUSD` with the correct TOKENS-mode normalization
- * so that a token-count input (e.g., 500000) is not double-multiplied by
- * `quotaPerUnit`.
- *
- * @param amount - Topup amount as entered by the user
- * @param options - Optional formatting configuration
- * @returns Formatted string in the configured display currency/token unit
- */
-export function formatTopupCredit(
-  amount: number | null | undefined,
-  options?: CurrencyFormatOptions
-): string {
-  if (amount == null || Number.isNaN(amount)) return '-'
-  return formatCurrencyFromUSD(topupAmountToUSD(amount), options)
+  return formatMoneyDirect(quota, undefined, options)
 }
 
 /**
  * Get the current currency label for UI display.
  *
- * Returns a simple string label representing the current display currency.
- * Useful for labels, tooltips, and UI text.
- *
- * @returns Currency label string (e.g., "USD", "CNY", "Tokens")
- *
- * @example
- * getCurrencyLabel() → "USD"
- * getCurrencyLabel() → "CNY"
- * getCurrencyLabel() → "Tokens"
- *
- * @remarks
- * Use this for:
- * - Currency selector labels
- * - Table column headers
- * - Form field labels
+ * Phase 4b returns the ledger base symbol (default "$").
  */
 export function getCurrencyLabel(): string {
-  const { config, meta } = getCurrencyDisplay()
-
-  if (meta.kind === 'tokens') {
-    return 'Tokens'
-  }
-
-  switch (config.quotaDisplayType) {
-    case 'CNY':
-      return 'CNY'
-    case 'CUSTOM':
-      return meta.kind === 'custom' ? meta.symbol : 'Custom'
-    case 'USD':
-    default:
-      return 'USD'
-  }
+  const { config } = getCurrencyDisplay()
+  return config.baseCurrencySymbol?.trim() || '$'
 }
 
 /**
- * Check if currency display is enabled (not in token-only mode).
+ * Check if currency display is enabled.
  *
- * @returns True if displaying in actual currency (USD/CNY/etc), false if tokens only
- *
- * @example
- * // With quotaDisplayType: 'USD' or 'CNY'
- * isCurrencyDisplayEnabled() → true
- *
- * // With quotaDisplayType: 'TOKENS'
- * isCurrencyDisplayEnabled() → false
- *
- * @remarks
- * Use this to conditionally show currency-specific UI elements
+ * Phase 4b always displays base money, so this is always true.
+ * Kept for call-site stability.
  */
 export function isCurrencyDisplayEnabled(): boolean {
-  const { meta } = getCurrencyDisplay()
-  return meta.kind !== 'tokens'
+  return true
 }
 
 /**
- * Format an amount that is ALREADY in local currency.
+ * Format an amount that is ALREADY in base money.
  *
- * ⚠️ CRITICAL: This function does NOT apply exchange rate conversion.
- * Only use this for values that have already been converted to local currency
- * via priceRatio or other means.
+ * Phase 4b alias of `formatMoneyDirect`; no exchange-rate conversion.
  *
- * @param amount - Amount already in local currency units
+ * @param amount - Amount already in base money
  * @param options - Optional formatting configuration
- * @returns Formatted string with appropriate currency symbol
- *
- * @example
- * // Payment amount already calculated: 10 USD × priceRatio(5) = 50 CNY
- * // With quotaDisplayType: 'CNY'
- * formatLocalCurrencyAmount(50) → "¥50"
- * // NOT "¥350" (which would be 50 × 7 exchangeRate)
- *
- * @example
- * // With quotaDisplayType: 'USD'
- * formatLocalCurrencyAmount(10) → "$10"
- *
- * @remarks
- * Use this function for:
- * - Payment amounts calculated via priceRatio (amount × price)
- * - Actual money charged to user's payment method
- * - Values that are already in the target currency
- *
- * DO NOT use for:
- * - USD values that need conversion → use formatCurrencyFromUSD()
- * - Raw quota values → use formatQuotaWithCurrency()
- *
- * Common mistake:
- * ```ts
- * // ❌ WRONG - Double conversion
- * const payment = usdAmount * exchangeRate
- * formatLocalCurrencyAmount(payment) // Will apply exchange rate again!
- *
- * // ✅ CORRECT - Already in local currency
- * const payment = usdAmount * priceRatio
- * formatLocalCurrencyAmount(payment) // Just formats with symbol
- * ```
  */
 export function formatLocalCurrencyAmount(
   amount: number | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
   if (amount == null || Number.isNaN(amount)) return '-'
-
-  const { config } = getCurrencyDisplay()
-  const meta = getBillingDisplayMeta(config)
-  const merged = mergeOptions(options)
-
-  return formatCurrencyValue(amount, merged, meta)
+  return formatMoneyDirect(amount, undefined, options)
 }
 
 /**
  * Format a payment amount in a specific ISO currency (e.g. "USD", "EUR").
  *
  * Use this for gateway charge amounts whose currency is known and may differ
- * from the admin-configured display currency. When `currencyCode` is omitted,
- * falls back to `formatLocalCurrencyAmount` (display currency) — appropriate
- * for gateways whose currency matches the display setting (e.g. epay/CNY).
+ * from the ledger base symbol. When `currencyCode` is omitted, falls back to
+ * base-money display.
  *
  * @param amount - Charge amount already in the target currency
- * @param currencyCode - ISO 4217 code (e.g. "USD"); omit to use display currency
+ * @param currencyCode - ISO 4217 code (e.g. "USD"); omit to use base display
  * @param options - Optional formatting configuration
- *
- * @example
- * // Waffo Pancake charges in USD
- * formatPaymentAmount(10, 'USD') → "$10"
- *
- * @example
- * // epay whose currency matches display currency
- * formatPaymentAmount(70) → "¤70" (or "¥70" for CNY display)
  */
 export function formatPaymentAmount(
   amount: number | null | undefined,

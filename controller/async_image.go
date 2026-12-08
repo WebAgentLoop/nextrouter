@@ -64,7 +64,7 @@ func SubmitAsyncImageGeneration(c *gin.Context) {
 
 	relayInfo.ForcePreConsume = true
 	if !priceData.FreeModel {
-		if apiErr := service.PreConsumeBilling(c, priceData.QuotaToPreConsume, relayInfo); apiErr != nil {
+		if apiErr := service.PreConsumeBilling(c, priceData.MoneyToPreConsume, relayInfo); apiErr != nil {
 			c.JSON(apiErr.StatusCode, gin.H{"error": apiErr.ToOpenAIError()})
 			return
 		}

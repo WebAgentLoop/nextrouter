@@ -23,6 +23,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/shopspring/decimal"
 )
 
 type ThinkingContentInfo struct {
@@ -124,7 +125,7 @@ type RelayInfo struct {
 	ReasoningConversion *dto.ReasoningConversionState
 	UserSetting         dto.UserSetting
 	UserEmail           string
-	UserQuota           int
+	UserQuota           decimal.Decimal
 	RelayFormat         types.RelayFormat
 	SendResponseCount   int
 	// ClaudeToChatStreamState / ChatToGeminiStreamState hold per-attempt
@@ -133,7 +134,7 @@ type RelayInfo struct {
 	ClaudeToChatStreamState any
 	ChatToGeminiStreamState any
 	ReceivedResponseCount   int
-	FinalPreConsumedQuota   int // 最终预消耗的配额
+	FinalPreConsumedQuota   decimal.Decimal // 最终预消耗的本位币
 	// ForcePreConsume 为 true 时禁用 BillingSession 的信任额度旁路，
 	// 强制预扣全额。用于异步任务（视频/音乐生成等），因为请求返回后任务仍在运行，
 	// 必须在提交前锁定全额。
@@ -146,18 +147,18 @@ type RelayInfo struct {
 	BillingSource string
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
 	SubscriptionId int
-	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
-	SubscriptionPreConsumed int64
-	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
-	SubscriptionPostDelta int64
+	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (base money)
+	SubscriptionPreConsumed decimal.Decimal
+	// SubscriptionPostDelta is the post-consume delta applied to amount_used (base money; can be negative).
+	SubscriptionPostDelta decimal.Decimal
 	// SubscriptionPlanId / SubscriptionPlanTitle are used for logging/UI display.
 	SubscriptionPlanId    int
 	SubscriptionPlanTitle string
 	// RequestId is used for idempotent pre-consume/refund
 	RequestId string
-	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs.
-	SubscriptionAmountTotal               int64
-	SubscriptionAmountUsedAfterPreConsume int64
+	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs (base money).
+	SubscriptionAmountTotal               decimal.Decimal
+	SubscriptionAmountUsedAfterPreConsume decimal.Decimal
 	IsClaudeBetaQuery                     bool // /v1/messages?beta=true
 	IsChannelTest                         bool // channel test request
 	RetryIndex                            int
@@ -180,10 +181,19 @@ type RelayInfo struct {
 
 	PriceData hosttypes.PriceData
 
-	// QuotaClamp is set (non-nil) when a quota conversion saturated at the
-	// supported single-request bound (or NaN fallback) while computing this request's charge.
-	// It is surfaced onto the consume/task log's admin_info for auditing.
-	QuotaClamp *common.QuotaClamp
+	// BillingRate is the frozen USD -> base-currency multiplier captured at
+	// pre-consume time for this request's money computation. Group ratios stay
+	// pure discount coefficients; this rate only converts the USD base price.
+	// Phase 2 dual-track: quota fields stay authoritative for ledger
+	// mutations until Phase 3 migrates the schema.
+	BillingRate float64
+	// MoneyPreConsume is the base-currency pre-consume estimate parallel to
+	// PriceData.QuotaToPreConsume, normalized to 8dp.
+	MoneyPreConsume decimal.Decimal
+	// MoneyClamp is set (non-nil) when a money conversion saturated at the
+	// ledger bound while computing this request's charge. It is surfaced onto
+	// the consume log's admin_info for auditing (see attachMoneySaturation).
+	MoneyClamp *common.MoneyClamp
 
 	// TieredBillingSnapshot captures tiered billing rules at pre-consume time.
 	// Auto-group retries refresh its group-dependent fields before each attempt
@@ -192,9 +202,9 @@ type RelayInfo struct {
 	BillingRequestInput   *billingexpr.RequestInput
 	BillingImageCount     *int
 	// ImageRequestCount is the effective quantity sent on the current attempt;
-	// ImageQuotaBeforeGroup is the frozen legacy estimate before request ratios.
+	// ImageMoneyBeforeGroup is the frozen base-money estimate before request ratios.
 	ImageRequestCount     int
-	ImageQuotaBeforeGroup float64
+	ImageMoneyBeforeGroup decimal.Decimal
 
 	Request dto.Request
 
@@ -397,11 +407,11 @@ func (info *RelayInfo) ToString() string {
 	fmt.Fprintf(b, "ShouldIncludeUsage: %t, ", info.ShouldIncludeUsage)
 	fmt.Fprintf(b, "DisablePing: %t, ", info.DisablePing)
 	fmt.Fprintf(b, "SendResponseCount: %d, ", info.SendResponseCount)
-	fmt.Fprintf(b, "FinalPreConsumedQuota: %d, ", info.FinalPreConsumedQuota)
+	fmt.Fprintf(b, "FinalPreConsumedQuota: %s, ", info.FinalPreConsumedQuota.StringFixed(8))
 
 	// User & token info (mask secrets)
-	fmt.Fprintf(b, "User{ Id: %d, Email: %q, Group: %q, UsingGroup: %q, Quota: %d }, ",
-		info.UserId, common.MaskEmail(info.UserEmail), info.UserGroup, info.UsingGroup, info.UserQuota)
+	fmt.Fprintf(b, "User{ Id: %d, Email: %q, Group: %q, UsingGroup: %q, Quota: %s }, ",
+		info.UserId, common.MaskEmail(info.UserEmail), info.UserGroup, info.UsingGroup, info.UserQuota.StringFixed(8))
 	fmt.Fprintf(b, "Token{ Id: %d, Unlimited: %t, Key: ***masked*** }, ", info.TokenId, info.TokenUnlimited)
 
 	// Time info
@@ -643,7 +653,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		UserId:     common.GetContextKeyInt(c, constant.ContextKeyUserId),
 		UsingGroup: common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
 		UserGroup:  common.GetContextKeyString(c, constant.ContextKeyUserGroup),
-		UserQuota:  common.GetContextKeyInt(c, constant.ContextKeyUserQuota),
+		UserQuota:  getContextMoney(c, constant.ContextKeyUserQuota),
 		UserEmail:  common.GetContextKeyString(c, constant.ContextKeyUserEmail),
 
 		OriginModelName: originModelName,
@@ -687,6 +697,14 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 	}
 
 	return info
+}
+
+func getContextMoney(c *gin.Context, key constant.ContextKey) decimal.Decimal {
+	if v, ok := common.GetContextKeyType[decimal.Decimal](c, key); ok {
+		return v
+	}
+	// Compat: old int quota contexts (should not occur after single-track).
+	return decimal.Zero
 }
 
 func cloneRequestHeaders(c *gin.Context) map[string]string {

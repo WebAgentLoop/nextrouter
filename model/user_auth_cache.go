@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 
 	"gorm.io/gorm"
 )
@@ -93,7 +94,7 @@ return 1`
 	result, err := common.RDB.Eval(context.Background(), script,
 		[]string{getUserCacheKey(user.Id), getUserAuthFenceKey(user.Id), getUserAuthVersionKey(user.Id)},
 		user.AuthVersion, user.Id, user.Group, user.Email, user.Status, user.Role,
-		user.Username, user.Setting, user.CacheSchema, includeQuotaArg, user.Quota, ttl,
+		user.Username, user.Setting, user.CacheSchema, includeQuotaArg, common.MoneyToMinor(user.Quota), ttl,
 		user.CacheExpiresAt, mac,
 	).Int()
 	if err != nil {
@@ -252,8 +253,8 @@ func PublishUserAuthCache(userId int) error {
 			return err
 		}
 		previousBase, verifiedBase := authoritative.ToBaseUser(), verified.ToBaseUser()
-		previousBase.Quota, verifiedBase.Quota = 0, 0
-		if *previousBase == *verifiedBase {
+		previousBase.Quota, verifiedBase.Quota = decimal.Zero, decimal.Zero
+		if previousBase.Group == verifiedBase.Group && previousBase.Email == verifiedBase.Email && previousBase.Status == verifiedBase.Status && previousBase.Role == verifiedBase.Role && previousBase.Username == verifiedBase.Username && previousBase.Setting == verifiedBase.Setting && previousBase.AuthVersion == verifiedBase.AuthVersion && previousBase.CacheSchema == verifiedBase.CacheSchema {
 			return nil
 		}
 		authoritative = verified

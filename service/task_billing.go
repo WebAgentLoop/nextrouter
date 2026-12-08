@@ -16,9 +16,11 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // LogTaskConsumption 记录任务消费日志和统计信息（仅记录，不涉及实际扣费）。
@@ -77,7 +79,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		setTaskImageCount(other, info.PriceData.OtherRatios()["image_count"])
 	}
 	appendTaskLogInfo(task, other)
-	attachQuotaSaturation(c, info, other)
+	attachMoneySaturation(c, info, other)
 	if len(info.RequestPluginSteps) > 0 {
 		other.SetAdmin("request_plugins", info.RequestPluginSteps)
 	}
@@ -86,14 +88,14 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		ChannelId: info.ChannelId,
 		ModelName: info.OriginModelName,
 		TokenName: tokenName,
-		Quota:     info.PriceData.Quota,
+		Quota:     info.PriceData.MoneyAmount,
 		Content:   logContent,
 		TokenId:   info.TokenId,
 		Group:     info.UsingGroup,
 		Other:     other,
 	})
-	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
-	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
+	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.MoneyAmount)
+	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.MoneyAmount)
 }
 
 // ---------------------------------------------------------------------------
@@ -116,22 +118,22 @@ func taskIsSubscription(task *model.Task) bool {
 	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
 }
 
-// taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
-func taskAdjustFunding(task *model.Task, delta int) error {
+// taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还（本位币）。
+func taskAdjustFunding(task *model.Task, delta decimal.Decimal) error {
 	if taskIsSubscription(task) {
-		_, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		_, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, delta)
 		return err
 	}
-	if delta > 0 {
+	if delta.GreaterThan(decimal.Zero) {
 		return model.DecreaseUserQuota(task.UserId, delta, false)
 	}
-	return model.IncreaseUserQuota(task.UserId, -delta, false)
+	return model.IncreaseUserQuota(task.UserId, delta.Neg(), false)
 }
 
-// taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
+// taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还（本位币）。
 // 需要通过 resolveTokenKey 运行时获取 key（不从 PrivateData 中读取）。
-func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
-	if task.PrivateData.TokenId <= 0 || delta == 0 {
+func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta decimal.Decimal) {
+	if task.PrivateData.TokenId <= 0 || delta.IsZero() {
 		return
 	}
 	tokenKey := resolveTokenKey(ctx, task.PrivateData.TokenId, task.TaskID)
@@ -139,13 +141,13 @@ func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
 		return
 	}
 	var err error
-	if delta > 0 {
+	if delta.GreaterThan(decimal.Zero) {
 		err = model.DecreaseTokenQuota(task.PrivateData.TokenId, tokenKey, delta)
 	} else {
-		err = model.IncreaseTokenQuota(task.PrivateData.TokenId, tokenKey, -delta)
+		err = model.IncreaseTokenQuota(task.PrivateData.TokenId, tokenKey, delta.Neg())
 	}
 	if err != nil {
-		logger.LogWarn(ctx, common.LogText("failed to adjust token quota (delta=%d, task=%s): %s", delta, task.TaskID, err.Error()))
+		logger.LogWarn(ctx, common.LogText("failed to adjust token money (delta=%s, task=%s): %s", delta.StringFixed(8), task.TaskID, err.Error()))
 	}
 }
 
@@ -191,13 +193,13 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 // setTaskImageCount publishes the billed image quantity of an image task as
 // other.image_count, the same field the HTTP image relay writes, so the log
 // detail shows one "billable image count" regardless of the serving path. The
-// value is a host-validated count fact (at most dto.MaxImageN), never a quota.
+// value is a host-validated count fact (at most dto.MaxImageN), never money.
 func setTaskImageCount(other *model.LogOther, value any) {
 	count, ok := value.(float64)
 	if !ok || count < 0 || count > float64(dto.MaxImageN) {
 		return
 	}
-	other.SetPublic("image_count", common.QuotaRound(count))
+	other.SetPublic("image_count", int(count+0.5))
 }
 
 // taskDeliveredInline reports whether the submitting HTTP request itself
@@ -263,16 +265,16 @@ func taskModelName(task *model.Task) string {
 }
 
 // RefundTaskQuota 统一的任务失败退款逻辑。
-// 当异步任务失败时，退还资金与令牌额度，并回减用户和渠道用量。
+// 当异步任务失败时，退还资金与令牌额度，并回减用户和渠道用量（本位币）。
 // 返回资金来源是否已成功退还；失败时保留 quota，供显式重试或人工对账。
 func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool {
 	quota := task.Quota
-	if quota == 0 {
+	if quota.IsZero() {
 		return true
 	}
 
 	// 1. 退还资金来源（钱包或订阅）
-	if err := taskAdjustFunding(task, -quota); err != nil {
+	if err := taskAdjustFunding(task, quota.Neg()); err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
 		return false
 	}
@@ -297,11 +299,11 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	}
 
 	// 2. 退还令牌额度
-	taskAdjustTokenQuota(ctx, task, -quota)
+	taskAdjustTokenQuota(ctx, task, quota.Neg())
 
 	// 3. 回减预扣时累计的用户和渠道用量，请求次数保持不变
-	model.UpdateUserUsedQuota(task.UserId, -quota)
-	model.UpdateChannelUsedQuota(task.ChannelId, -quota)
+	model.UpdateUserUsedQuota(task.UserId, quota.Neg())
+	model.UpdateChannelUsedQuota(task.ChannelId, quota.Neg())
 
 	// 4. 记录日志
 	other := taskBillingOther(task)
@@ -320,71 +322,71 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 
 	// 5. 资金退款完成后再清除持久化标记。
 	// 回写失败必须显式告警，避免漏掉潜在的重复退款风险。
-	task.Quota = 0
+	task.Quota = decimal.Zero
 	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, common.LogText("refund succeeded but clearing the task quota failed, task %s: %s", task.TaskID, err.Error()))
+		logger.LogError(ctx, common.LogText("refund succeeded but clearing the task money failed, task %s: %s", task.TaskID, err.Error()))
 	}
 	return true
 }
 
-// RecalculateTaskQuota 通用的异步差额结算。
-// actualQuota 是任务完成后的实际应扣额度，与预扣额度 (task.Quota) 做差额结算。
+// RecalculateTaskQuota 通用的异步差额结算（本位币）。
+// actualMoney 是任务完成后的实际应扣金额，与预扣金额 (task.Quota) 做差额结算。
 // reason 写入日志内容（例如按 token 重算或 adaptor 调整）。
-// clamps 可选：若计算 actualQuota 时发生额度饱和，将其记入日志 admin_info（仅管理员可见）。
-func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason *common.Message, clamps ...*common.QuotaClamp) {
-	if actualQuota < 0 {
+// clamps 可选：若计算 actualMoney 时发生金额饱和，将其记入日志 admin_info（仅管理员可见）。
+func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualMoney decimal.Decimal, reason *common.Message, clamps ...*common.MoneyClamp) {
+	if actualMoney.IsNegative() {
 		return
 	}
-	preConsumedQuota := task.Quota
-	quotaDelta := actualQuota - preConsumedQuota
+	preConsumedMoney := task.Quota
+	moneyDelta := actualMoney.Sub(preConsumedMoney)
 
-	if quotaDelta == 0 {
-		logger.LogInfo(ctx, common.LogText("task %s pre-consumed quota matches the actual quota (%s, %s)",
-			task.TaskID, logger.LogQuota(actualQuota), reason.Error()))
+	if moneyDelta.IsZero() {
+		logger.LogInfo(ctx, common.LogText("task %s pre-consumed money matches the actual money (%s, %s)",
+			task.TaskID, logger.FormatMoney(actualMoney), reason.Error()))
 		return
 	}
 
 	logger.LogInfo(ctx, common.LogText("task %s settles the difference: delta=%s (actual %s, pre-consumed %s, %s)",
 		task.TaskID,
-		logger.LogQuota(quotaDelta),
-		logger.LogQuota(actualQuota),
-		logger.LogQuota(preConsumedQuota),
+		logger.FormatMoney(moneyDelta),
+		logger.FormatMoney(actualMoney),
+		logger.FormatMoney(preConsumedMoney),
 		reason.Error(),
 	))
 
 	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
+	if err := taskAdjustFunding(task, moneyDelta); err != nil {
 		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
 		return
 	}
 
 	// 调整令牌额度
-	taskAdjustTokenQuota(ctx, task, quotaDelta)
+	taskAdjustTokenQuota(ctx, task, moneyDelta)
 
-	task.Quota = actualQuota
+	task.Quota = actualMoney
 	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, common.LogText("failed to write back the settled task quota, task %s: %s", task.TaskID, err.Error()))
+		logger.LogError(ctx, common.LogText("failed to write back the settled task money, task %s: %s", task.TaskID, err.Error()))
 	}
 
 	// 提交阶段已经累计过一次请求；结算阶段只调整最终用量。
-	model.UpdateUserUsedQuota(task.UserId, quotaDelta)
-	model.UpdateChannelUsedQuota(task.ChannelId, quotaDelta)
+	model.UpdateUserUsedQuota(task.UserId, moneyDelta)
+	model.UpdateChannelUsedQuota(task.ChannelId, moneyDelta)
 
 	var logType int
-	var logQuota int
-	if quotaDelta > 0 {
+	var logMoney decimal.Decimal
+	if moneyDelta.GreaterThan(decimal.Zero) {
 		logType = model.LogTypeConsume
-		logQuota = quotaDelta
+		logMoney = moneyDelta
 	} else {
 		logType = model.LogTypeRefund
-		logQuota = -quotaDelta
+		logMoney = moneyDelta.Neg()
 	}
 	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
-	other.SetPublic("pre_consumed_quota", preConsumedQuota)
-	other.SetPublic("actual_quota", actualQuota)
+	other.SetPublic("pre_consumed_money", preConsumedMoney.String())
+	other.SetPublic("actual_money", actualMoney.String())
 	for _, clamp := range clamps {
-		attachQuotaSaturationToOther(other, clamp)
+		attachMoneySaturationToOther(other, clamp)
 	}
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:    task.UserId,
@@ -392,7 +394,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		Content:   []*common.Message{reason},
 		ChannelId: task.ChannelId,
 		ModelName: taskModelName(task),
-		Quota:     logQuota,
+		Quota:     logMoney,
 		TokenId:   task.PrivateData.TokenId,
 		Group:     task.Group,
 		Other:     other,
@@ -445,8 +447,17 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		otherMultiplier = priceData.OtherRatioMultiplier()
 	}
 
-	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier（饱和转换，防止溢出成负数）
-	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
+	// 计算实际应扣本位币: totalTokens * modelRatio * groupRatio * otherMultiplier * BillingRate * 2 / 1M（8dp 饱和）。
+	// Single-track: money only, fail-fast on saturation.
+	rate := operation_setting.GetBillingRate()
+	moneyRaw := decimal.NewFromInt(int64(totalTokens)).
+		Mul(decimal.NewFromFloat(modelRatio)).
+		Mul(decimal.NewFromFloat(finalGroupRatio)).
+		Mul(decimal.NewFromFloat(otherMultiplier)).
+		Mul(decimal.NewFromFloat(rate)).
+		Mul(decimal.NewFromInt(2)).
+		Div(decimal.NewFromInt(1_000_000))
+	actualMoney, moneyClamp := common.MoneyFromDecimalChecked(moneyRaw)
 
 	reason := common.NewMessage("Recalculated from tokens: tokens {{tokens}}, model ratio {{model_ratio}}, group ratio {{group_ratio}}, other multiplier {{other_multiplier}}", map[string]any{
 		"tokens":           totalTokens,
@@ -454,7 +465,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		"group_ratio":      fmt.Sprintf("%.2f", finalGroupRatio),
 		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier),
 	})
-	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
+	RecalculateTaskQuota(ctx, task, actualMoney, reason, moneyClamp)
 	return true
 }
 
@@ -469,7 +480,14 @@ func EvaluateTaskCompletionUsage(snap *billingexpr.BillingSnapshot, facts map[st
 	maps.Copy(usage, snap.UsageFacts)
 	maps.Copy(usage, facts)
 	result, err := billingexpr.ComputeTieredQuotaWithRequest(snap, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: usage})
-	if err == nil && (result.ActualQuotaBeforeGroup < 0 || math.IsNaN(result.ActualQuotaBeforeGroup)) {
+	if err == nil && (result.ActualMoneyBeforeGroup.IsNegative() || result.ActualMoneyBeforeGroup.IsZero() && len(facts) == 0) {
+		// Zero money is valid (free tier); only negative is invalid here.
+		// Keep NaN guard via InexactFloat64.
+		if f := result.ActualMoneyBeforeGroup.InexactFloat64(); math.IsNaN(f) {
+			err = fmt.Errorf("task completion expression produced an invalid cost")
+		}
+	}
+	if err == nil && result.ActualMoneyBeforeGroup.IsNegative() {
 		err = fmt.Errorf("task completion expression produced an invalid cost")
 	}
 	return result, usage, err

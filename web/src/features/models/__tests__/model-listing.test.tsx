@@ -194,7 +194,7 @@ async function renderList(
 
 beforeEach(() => {
   useSystemConfigStore.getState().setConfig({
-    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'USD' },
+    currency: { ...DEFAULT_CURRENCY_CONFIG, baseCurrencySymbol: '$' },
   })
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   i18n.addResourceBundle('fr', 'translation', fr.translation, true, true)
@@ -637,8 +637,8 @@ it('shows task tier ranges in the schema unit and converts site currency only on
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
-      quotaDisplayType: 'CNY',
-      usdExchangeRate: 7,
+      baseCurrencySymbol: '¥',
+      billingRate: 7,
     },
   })
   const expression =
@@ -824,16 +824,15 @@ it('keeps an active visibility filter when its server result is empty', async ()
 
 it.each([
   { type: 'CUSTOM' as const, caption: '🐱 / 1M tokens' },
-  { type: 'TOKENS' as const, caption: 'USD / 1M tokens' },
+  { type: 'USD' as const, caption: '$ / 1M tokens' },
 ])(
   'uses one currency caption in $type mode without replacing prices with quota counts',
   async ({ type, caption }) => {
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
-        quotaDisplayType: type,
-        customCurrencySymbol: '🐱',
-        customCurrencyExchangeRate: 1,
+        baseCurrencySymbol: type === 'CUSTOM' ? '🐱' : '$',
+        billingRate: 1,
       },
     })
     await renderList([channel], {

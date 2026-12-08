@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 func GetAllRedemptions(c *gin.Context) {
@@ -84,11 +85,11 @@ func AddRedemption(c *gin.Context) {
 		common.ApiErrorT(c, "Maximum 100 redemption codes can be generated at once")
 		return
 	}
-	if redemption.Quota <= 0 {
+	if redemption.Quota.LessThanOrEqual(decimal.Zero) {
 		common.ApiErrorT(c, "Redemption quota must be positive")
 		return
 	}
-	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
+	if err := common.ValidateMoney(redemption.Quota); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -118,7 +119,7 @@ func AddRedemption(c *gin.Context) {
 	recordManageAudit(c, "redemption.create", map[string]any{
 		"name":  redemption.Name,
 		"count": redemption.Count,
-		"quota": logger.FormatQuota(redemption.Quota),
+		"quota": logger.FormatMoney(redemption.Quota),
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -156,11 +157,11 @@ func UpdateRedemption(c *gin.Context) {
 		return
 	}
 	if statusOnly == "" {
-		if redemption.Quota <= 0 {
+		if redemption.Quota.LessThanOrEqual(decimal.Zero) {
 			common.ApiErrorT(c, "Redemption quota must be positive")
 			return
 		}
-		if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
+		if err := common.ValidateMoney(redemption.Quota); err != nil {
 			common.ApiError(c, err)
 			return
 		}

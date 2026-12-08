@@ -32,6 +32,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
+	"github.com/shopspring/decimal"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -885,7 +886,7 @@ func TestReportSuccess(t *testing.T) {
 	other := model.NewLogOther()
 	other.SetPublic("cache_tokens", 3)
 	other.SetPublic("model_ratio", 1.5)
-	model.RecordConsumeLog(c, 5, model.RecordConsumeLogParams{PromptTokens: 10, CompletionTokens: 4, Quota: 1500, Other: other})
+	model.RecordConsumeLog(c, 5, model.RecordConsumeLogParams{PromptTokens: 10, CompletionTokens: 4, Quota: decimal.RequireFromString("0.003"), Other: other})
 	// The channel attempt brings the report instances: it starts the capture.
 	common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{RequestPlugins: []string{"bad", "sink"}})
 	Reply(c, types.RelayFormatOpenAI, info)()
@@ -907,7 +908,7 @@ func TestReportSuccess(t *testing.T) {
 		"response":{"status":200,"contentType":"application/json; charset=utf-8","stream":false,"body":{"id":"chatcmpl-1","object":"chat.completion"},
 			"bytes":`+strconv.Itoa(recorder.Body.Len())+`,"truncated":false},
 		"usage":{"promptTokens":10,"completionTokens":4,"cacheTokens":3},
-		"cost":{"quota":1500,"usd":0.003},
+		"cost":{"money":"0.003","usd":0.003},
 		"requestPlugins":[{"plugin":"rp-stages","name":{"en":"Stages"},"stage":"ingress","changes":[{"op":"add","path":"patched","value":true}],"findings":[{"category":"test","count":2}]}]
 	}`, sent.Get("record").Raw)
 	assert.GreaterOrEqual(t, sent.Get("record.durationMs").Int(), int64(1000))
@@ -930,7 +931,7 @@ func TestReportResponses(t *testing.T) {
 			},
 			apiErr: types.WithOpenAIError(types.OpenAIError{Message: "upstream overloaded", Type: "server_error", Code: "overloaded"}, http.StatusServiceUnavailable),
 			want: `{"status":503,"contentType":"application/json; charset=utf-8","stream":false,"body":{"error":{"message":"upstream overloaded","type":"server_error","code":"overloaded"}},"bytes":BYTES,"truncated":false,
-				"error":{"status":503,"code":"overloaded","type":"server_error","message":"upstream overloaded"},"cost":{"quota":0,"usd":0}}`,
+				"error":{"status":503,"code":"overloaded","type":"server_error","message":"upstream overloaded"},"cost":{"money":"0","usd":0}}`,
 		},
 		"stream events": {
 			write: func(c *gin.Context) {
@@ -938,7 +939,7 @@ func TestReportResponses(t *testing.T) {
 				_, _ = c.Writer.WriteString("data: {\"a\":1}\n\n: PING\n\nevent: message\ndata: not json\n\ndata: [DONE]\n\n")
 			},
 			want: `{"status":200,"contentType":"text/event-stream","stream":true,"events":[{"data":{"a":1}},{"event":"message","data":"not json"}],"bytes":BYTES,"truncated":false,
-				"cost":{"quota":0,"usd":0}}`,
+				"cost":{"money":"0","usd":0}}`,
 		},
 		"truncated stream keeps whole events": {
 			summary: true,

@@ -234,16 +234,28 @@ export interface UserWalletData {
   id: number
   /** Username */
   username: string
-  /** Current quota balance */
+  /** Current quota balance (legacy units) */
   quota: number
-  /** Total used quota */
+  /** Total used quota (legacy units) */
   used_quota: number
+  /** Current balance in base currency (new ledger) */
+  money?: number | null
+  /** Total consumed in base currency (new ledger) */
+  used_money?: number | null
+  /** Ledger display symbol */
+  base_currency_symbol?: string | null
+  /** USD -> base multiplier */
+  billing_rate?: number | null
   /** Total request count */
   request_count: number
-  /** Affiliate quota (pending rewards) */
+  /** Affiliate quota (pending rewards, legacy units) */
   aff_quota: number
-  /** Total affiliate quota earned (historical) */
+  /** Total affiliate quota earned (historical, legacy units) */
   aff_history_quota: number
+  /** Affiliate rewards in base currency (when provided) */
+  aff_money?: number | null
+  /** Historical affiliate rewards in base currency (when provided) */
+  aff_history_money?: number | null
   /** Number of successful affiliate invites */
   aff_count: number
   /** User group */

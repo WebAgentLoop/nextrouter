@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 )
 
 func (token Token) cacheMAC() (string, error) {
 	key := getTokenCacheKey(token.Key)
 	token.Key = ""
-	token.RemainQuota = 0
-	token.UsedQuota = 0
+	token.RemainQuota = decimal.Zero
+	token.UsedQuota = decimal.Zero
 	token.AccessedTime = 0
 	if token.AllowIps != nil && *token.AllowIps == "" {
 		token.AllowIps = nil
@@ -128,7 +129,7 @@ return 1`
 		token.CreatedTime, token.AccessedTime, token.ExpiredTime,
 		strconv.FormatBool(token.UnlimitedQuota), strconv.FormatBool(token.ModelLimitsEnabled),
 		token.ModelLimits, allowIps, token.Group, strconv.FormatBool(token.CrossGroupRetry),
-		token.AutoGroups, token.RemainQuota, token.UsedQuota,
+		token.AutoGroups, common.MoneyToMinor(token.RemainQuota), common.MoneyToMinor(token.UsedQuota),
 		strconv.FormatBool(token.AllowUserQuotaQuery),
 		tokenCacheTTLSeconds(),
 		token.CacheExpiresAt, mac, strconv.FormatBool(repair), existing.CacheMAC,

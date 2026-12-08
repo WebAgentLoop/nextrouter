@@ -26,6 +26,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -193,7 +194,7 @@ func TestServeTaskPluginProtocolDisconnectBeforeDurableBarrierPersistsAndSettles
 			return &relay.TaskSubmitResult{
 				UpstreamTaskID: "upstream_disconnect_persisted",
 				Platform:       constant.TaskPlatform(pinned.Plugin.Meta.Key),
-				Quota:          7,
+				Money:          decimal.NewFromInt(7),
 			}, nil
 		})
 	}
@@ -224,7 +225,7 @@ func TestServeTaskPluginProtocolDisconnectBeforeDurableBarrierPersistsAndSettles
 	var persisted model.Task
 	require.NoError(t, database.Where("task_id = ?", "task_disconnect_persisted").First(&persisted).Error)
 	assert.Equal(t, model.TaskStatus(model.TaskStatusNotStart), persisted.Status)
-	assert.Equal(t, 7, persisted.Quota)
+	assert.True(t, decimal.NewFromInt(7).Equal(persisted.Quota), "quota = %s", persisted.Quota)
 	assert.Equal(t, "upstream_disconnect_persisted", persisted.PrivateData.UpstreamTaskID)
 	assert.Empty(t, recorder.Header().Get("Content-Type"))
 	assert.Empty(t, recorder.Body.String())
@@ -269,7 +270,7 @@ func TestServeTaskPluginProtocolDisconnectDuringTerminalSettlementStopsOnlyObser
 		Platform:  constant.TaskPlatform(pinned.Plugin.Meta.Key),
 		UserId:    71,
 		ChannelId: channel.Id,
-		Quota:     10,
+		Quota:     decimal.NewFromInt(10),
 		Status:    model.TaskStatusSubmitted,
 		PrivateData: model.TaskPrivateData{
 			UpstreamTaskID: "upstream-terminal",
@@ -358,7 +359,7 @@ func TestServeTaskPluginProtocolDisconnectDuringTerminalSettlementStopsOnlyObser
 	require.NoError(t, database.Where("task_id = ?", task.TaskID).First(&persisted).Error)
 	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
 	assert.Equal(t, "100%", persisted.Progress)
-	assert.Equal(t, 10, persisted.Quota)
+	assert.True(t, decimal.NewFromInt(10).Equal(persisted.Quota), "quota = %s", persisted.Quota)
 	assert.True(t, adaptor.completed)
 	assert.Empty(t, billingEvents)
 }
@@ -385,7 +386,7 @@ func (a *terminalSettlementPollingAdaptor) ParseTaskResult(*model.Task, *http.Re
 	}, nil
 }
 
-func (a *terminalSettlementPollingAdaptor) AdjustBillingOnComplete(task *model.Task, _ *relaycommon.TaskInfo) int {
+func (a *terminalSettlementPollingAdaptor) AdjustBillingOnComplete(task *model.Task, _ *relaycommon.TaskInfo) decimal.Decimal {
 	close(a.started)
 	<-a.release
 	a.completed = true
@@ -2146,7 +2147,7 @@ func TestServeTaskPluginImageProtocolDisconnectDuringSubmissionKeepsDurableSettl
 			return &relay.TaskSubmitResult{
 				UpstreamTaskID: "task_image_disconnect",
 				Platform:       constant.TaskPlatform(pinned.Plugin.Meta.Key),
-				Quota:          7,
+				Money:          decimal.NewFromInt(7),
 				TaskData:       []byte(`{"images":["` + image + `"]}`),
 				Immediate:      &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, Progress: "100%", Url: image},
 			}, nil
@@ -2175,7 +2176,7 @@ func TestServeTaskPluginImageProtocolDisconnectDuringSubmissionKeepsDurableSettl
 	var persisted model.Task
 	require.NoError(t, database.Where("task_id = ?", "task_image_disconnect").First(&persisted).Error)
 	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
-	assert.Equal(t, 7, persisted.Quota)
+	assert.True(t, decimal.NewFromInt(7).Equal(persisted.Quota), "quota = %s", persisted.Quota)
 	assert.True(t, persisted.PrivateData.ResultDiscarded, "the inline image result is not retained after the barrier")
 	assert.Empty(t, persisted.Data)
 	assert.Empty(t, persisted.PrivateData.ResultURL)

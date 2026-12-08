@@ -18,6 +18,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -32,7 +33,7 @@ func TestQuotaReminderFiresOncePerDrop(t *testing.T) {
 	t.Cleanup(func() {
 		common.QuotaRemindEnabled, common.QuotaRemindThreshold = previousEnabled, previousThreshold
 	})
-	common.QuotaRemindThreshold = 1000
+	common.QuotaRemindThreshold = decimal.NewFromInt(1000)
 	on, off := true, false
 	// changes move the balance from start: negative ones are charges, which
 	// may remind; positive ones are top-ups. want holds one entry per charge.
@@ -85,12 +86,12 @@ func TestQuotaReminderFiresOncePerDrop(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			common.QuotaRemindEnabled = tc.siteEnabled
 			got := make([]bool, 0, len(tc.want))
-			balance := tc.start
+			balance := decimal.NewFromInt(tc.start)
 			for _, change := range tc.changes {
 				if change < 0 {
-					got = append(got, quotaReminderDue(tc.setting, balance, balance+change))
+					got = append(got, quotaReminderDue(tc.setting, balance, balance.Add(decimal.NewFromInt(change))))
 				}
-				balance += change
+				balance = balance.Add(decimal.NewFromInt(change))
 			}
 			assert.Equal(t, tc.want, got)
 		})

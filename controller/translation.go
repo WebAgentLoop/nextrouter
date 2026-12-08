@@ -438,7 +438,7 @@ func internalTranslationChatComplete(ctx context.Context, userID int, group, mod
 		return "", err
 	}
 	if !priceData.FreeModel {
-		if apiErr := service.PreConsumeBilling(c, priceData.QuotaToPreConsume, info); apiErr != nil {
+		if apiErr := service.PreConsumeBilling(c, priceData.MoneyToPreConsume, info); apiErr != nil {
 			return "", fmt.Errorf("pre-consume translation billing via channel #%d (%s), model %q, group %q: %w", channel.Id, channel.Name, modelName, group, apiErr)
 		}
 	}

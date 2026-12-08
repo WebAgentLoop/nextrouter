@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -98,7 +99,7 @@ func TestDeleteRedemptionBatch(t *testing.T) {
 			require.NoError(t, db.Create(&admin).Error)
 			codes := make([]model.Redemption, 16)
 			for index := range codes {
-				codes[index] = model.Redemption{Name: "selected", Key: fmt.Sprintf("%032d", index+1), Quota: 100, Status: common.RedemptionCodeStatusEnabled}
+				codes[index] = model.Redemption{Name: "selected", Key: fmt.Sprintf("%032d", index+1), Quota: decimal.NewFromInt(100), Status: common.RedemptionCodeStatusEnabled}
 			}
 			codes[1].Status = common.RedemptionCodeStatusUsed
 			codes[15].Name = "unselected"

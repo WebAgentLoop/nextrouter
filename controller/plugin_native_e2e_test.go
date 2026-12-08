@@ -28,6 +28,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -36,17 +37,17 @@ import (
 
 type nativeRouteBilling struct {
 	events      []string
-	preConsumed int
+	preConsumed decimal.Decimal
 	userID      int
 	settled     bool
 	reserveErr  error
 }
 
-// Settle charges what the reservation did not cover.
-func (b *nativeRouteBilling) Settle(quota int) error {
+// Settle charges what the reservation did not cover (money-only).
+func (b *nativeRouteBilling) Settle(actualMoney decimal.Decimal) error {
 	b.events = append(b.events, "settle")
-	if quota > b.preConsumed {
-		if err := model.DecreaseUserQuota(b.userID, quota-b.preConsumed, true); err != nil {
+	if actualMoney.GreaterThan(b.preConsumed) {
+		if err := model.DecreaseUserQuota(b.userID, actualMoney.Sub(b.preConsumed), true); err != nil {
 			return err
 		}
 	}
@@ -56,35 +57,35 @@ func (b *nativeRouteBilling) Settle(quota int) error {
 
 func (b *nativeRouteBilling) Refund(*gin.Context) {
 	b.events = append(b.events, "refund")
-	if !b.settled && b.preConsumed > 0 {
+	if !b.settled && !b.preConsumed.IsZero() {
 		_ = model.IncreaseUserQuota(b.userID, b.preConsumed, true)
-		b.preConsumed = 0
+		b.preConsumed = decimal.Zero
 	}
 }
 
 func (b *nativeRouteBilling) NeedsRefund() bool {
-	return !b.settled && b.preConsumed > 0
+	return !b.settled && !b.preConsumed.IsZero()
 }
 
-func (b *nativeRouteBilling) GetPreConsumedQuota() int {
+func (b *nativeRouteBilling) GetPreConsumedQuota() decimal.Decimal {
 	return b.preConsumed
 }
 
-func (b *nativeRouteBilling) Reserve(quota int) error {
+func (b *nativeRouteBilling) Reserve(targetMoney decimal.Decimal) error {
 	b.events = append(b.events, "reserve")
 	if b.reserveErr != nil {
 		return b.reserveErr
 	}
-	if err := model.DecreaseUserQuota(b.userID, quota, true); err != nil {
+	if err := model.DecreaseUserQuota(b.userID, targetMoney, true); err != nil {
 		return err
 	}
-	b.preConsumed = quota
+	b.preConsumed = targetMoney
 	return nil
 }
 
 // ReserveBeforeSubmit holds nothing: this fixture charges in Reserve once the
 // upstream has accepted.
-func (*nativeRouteBilling) ReserveBeforeSubmit(int) error { return nil }
+func (*nativeRouteBilling) ReserveBeforeSubmit(decimal.Decimal) error { return nil }
 
 func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -120,7 +121,7 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 		Id:       7,
 		Username: "native-route-user",
 		Group:    "default",
-		Quota:    1_000_000,
+		Quota:    decimal.NewFromInt(1_000_000),
 	}).Error)
 
 	var submitCalls atomic.Int32
@@ -180,7 +181,7 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	common.SetContextKey(submitContext, constant.ContextKeyUserGroup, "default")
 	common.SetContextKey(submitContext, constant.ContextKeyUsingGroup, "default")
 	common.SetContextKey(submitContext, constant.ContextKeyTokenGroup, "default")
-	common.SetContextKey(submitContext, constant.ContextKeyUserQuota, 1_000_000)
+	common.SetContextKey(submitContext, constant.ContextKeyUserQuota, decimal.NewFromInt(1_000_000))
 
 	middleware.PrepareTaskPluginRoute()(submitContext)
 	require.False(t, submitContext.IsAborted(), submitRecorder.Body.String())
@@ -193,7 +194,7 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 		UserId:          7,
 		UserGroup:       "default",
 		UsingGroup:      "default",
-		UserQuota:       1_000_000,
+		UserQuota:       decimal.NewFromInt(1_000_000),
 		TokenGroup:      "default",
 		OriginModelName: "kling-v3",
 		Billing:         billing,
@@ -237,11 +238,11 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	require.NoError(t, database.Where("task_id = ?", "task_kling_public").First(&persisted).Error)
 	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
 	assert.Equal(t, "100%", persisted.Progress)
-	assert.Equal(t, 1, persisted.Quota)
+	assert.True(t, decimal.RequireFromString("0.000002").Equal(persisted.Quota), "quota = %s", persisted.Quota)
 	assert.Equal(t, int32(1), queryCalls.Load())
 	var settledUser model.User
 	require.NoError(t, database.First(&settledUser, 7).Error)
-	assert.Equal(t, 999_999, settledUser.Quota)
+	assert.True(t, decimal.RequireFromString("999999.999998").Equal(settledUser.Quota), "quota = %s", settledUser.Quota)
 
 	queryBinding, found := generation.LookupDeclaredRoute(http.MethodGet, "/kling/v1/videos/text2video/:task_id")
 	require.True(t, found)
@@ -314,7 +315,7 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 		constant.TaskPluginProtocolTimeoutSeconds = previousDeadline
 		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices))
 	})
-	require.NoError(t, database.Create(&model.User{Id: 7, Username: "relayed-stream-user", Group: "default", Quota: 1_000_000}).Error)
+	require.NoError(t, database.Create(&model.User{Id: 7, Username: "relayed-stream-user", Group: "default", Quota: decimal.NewFromInt(1_000_000)}).Error)
 
 	const image = `data: {"type":"image_generation.partial_succeeded","model":"` + seedream + `","created":1,"image_index":0,"url":"https://cdn.example/0.png","size":"2048x2048"}` + "\n\n"
 	const completed = `data: {"type":"image_generation.completed","model":"` + seedream + `","created":1,"usage":{"generated_images":1,"output_tokens":16384,"total_tokens":16384}}` + "\n\n"
@@ -363,19 +364,19 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 
 	for _, tc := range []struct {
 		prompt, firstFrame string
-		wantQuota          int
+		wantMoney          string
 	}{
-		{"finished", image, 10_000},
-		{"broken", image, 30_000},
-		{"unreadable", "data: {\"type\":\n\n", 30_000},
-		{"stalled", image, 30_000},
+		{"finished", image, "0.02"},
+		{"broken", image, "0.06"},
+		{"unreadable", "data: {\"type\":\n\n", "0.06"},
+		{"stalled", image, "0.06"},
 		// Ark finished these streams, then the host could not reserve the
 		// billed images or store the task.
-		{"reserve_fails", image, 10_000},
-		{"insert_fails", image, 10_000},
+		{"reserve_fails", image, "0.02"},
+		{"insert_fails", image, "0.02"},
 	} {
 		t.Run(tc.prompt, func(t *testing.T) {
-			require.NoError(t, database.Model(&model.User{}).Where("id = ?", 7).Update("quota", 1_000_000).Error)
+			require.NoError(t, database.Model(&model.User{}).Where("id = ?", 7).Update("quota", decimal.NewFromInt(1_000_000).String()).Error)
 			require.NoError(t, database.Where("type = ?", model.LogTypeConsume).Delete(&model.Log{}).Error)
 			failTaskInsert.Store(tc.prompt == "insert_fails")
 			recorder := httptest.NewRecorder()
@@ -388,7 +389,7 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 			common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 			common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 			common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
-			common.SetContextKey(c, constant.ContextKeyUserQuota, 1_000_000)
+			common.SetContextKey(c, constant.ContextKeyUserQuota, decimal.NewFromInt(1_000_000))
 			middleware.PrepareTaskPluginRoute()(c)
 			require.False(t, c.IsAborted(), recorder.Body.String())
 			require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channel, seedream))
@@ -396,7 +397,7 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 			if tc.prompt == "reserve_fails" {
 				billing.reserveErr = errors.New("token quota is not enough")
 			}
-			relayInfo := &relaycommon.RelayInfo{UserId: 7, UserGroup: "default", UsingGroup: "default", UserQuota: 1_000_000, TokenGroup: "default",
+			relayInfo := &relaycommon.RelayInfo{UserId: 7, UserGroup: "default", UsingGroup: "default", UserQuota: decimal.NewFromInt(1_000_000), TokenGroup: "default",
 				OriginModelName: seedream, Billing: billing,
 				TaskRelayInfo: &relaycommon.TaskRelayInfo{Action: c.GetString("task_action"), PublicTaskID: "task_" + tc.prompt, LockedChannel: &channel}}
 
@@ -406,24 +407,25 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 			assert.Equal(t, []string{"reserve", "settle"}, billing.events, "a relayed stream is never refunded")
 			assert.True(t, strings.HasPrefix(recorder.Body.String(), tc.firstFrame), recorder.Body.String())
 			relayed := recorder.Body.String()
+			wantMoney := decimal.RequireFromString(tc.wantMoney)
 			if tc.prompt == "insert_fails" {
 				require.NotNil(t, taskErr)
 				assert.Equal(t, "task_insert_failed", taskErr.Code)
 				respondTaskSubmissionError(c, taskErr)
 			} else {
 				require.Nil(t, taskErr)
-				assert.Equal(t, tc.wantQuota, outcome.Task.Quota)
+				assert.True(t, wantMoney.Equal(outcome.Task.Quota), "quota %s want %s", outcome.Task.Quota, wantMoney)
 				assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), outcome.Task.Status)
 				presentTaskSubmission(c, outcome)
 			}
 			assert.Equal(t, relayed, recorder.Body.String(), "nothing follows the relayed events")
 			var user model.User
 			require.NoError(t, database.First(&user, 7).Error)
-			assert.Equal(t, 1_000_000-tc.wantQuota, user.Quota, "the delivered images are charged")
+			assert.True(t, decimal.NewFromInt(1_000_000).Sub(wantMoney).Equal(user.Quota), "user quota %s", user.Quota)
 			var consumeLogs []model.Log
 			require.NoError(t, database.Where("type = ?", model.LogTypeConsume).Find(&consumeLogs).Error)
 			require.Len(t, consumeLogs, 1)
-			assert.Equal(t, tc.wantQuota, consumeLogs[0].Quota)
+			assert.True(t, wantMoney.Equal(consumeLogs[0].Quota), "log quota %s want %s", consumeLogs[0].Quota, wantMoney)
 		})
 	}
 }
@@ -432,7 +434,9 @@ func TestDoubaoRelayedImageStreamSettlement(t *testing.T) {
 // billing session does, so a refund shows in the user's quota.
 type reservingBilling struct{ nativeRouteBilling }
 
-func (b *reservingBilling) ReserveBeforeSubmit(quota int) error { return b.Reserve(quota) }
+func (b *reservingBilling) ReserveBeforeSubmit(targetMoney decimal.Decimal) error {
+	return b.Reserve(targetMoney)
+}
 
 // A task submission runs the request plugins: ingress on the client body
 // before it is decoded, priced or reserved, egress on the body the task
@@ -458,7 +462,7 @@ func TestTaskSubmissionRunsRequestPlugins(t *testing.T) {
 		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices))
 		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: "[]"}))
 	})
-	require.NoError(t, database.Create(&model.User{Id: 7, Username: "task-plugins-user", Group: "default", Quota: 1_000_000}).Error)
+	require.NoError(t, database.Create(&model.User{Id: 7, Username: "task-plugins-user", Group: "default", Quota: decimal.NewFromInt(1_000_000)}).Error)
 
 	var sent []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -503,13 +507,13 @@ export function egress(ctx, req) {
 		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
-		common.SetContextKey(c, constant.ContextKeyUserQuota, 1_000_000)
+		common.SetContextKey(c, constant.ContextKeyUserQuota, decimal.NewFromInt(1_000_000))
 		middleware.PrepareTaskPluginSubmit()(c)
 		require.False(t, c.IsAborted(), recorder.Body.String())
 		require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channel, "rp-video-1"))
 		billing := &reservingBilling{nativeRouteBilling{userID: 7}}
 		relayInfo := &relaycommon.RelayInfo{
-			UserId: 7, UserGroup: "default", UsingGroup: "default", UserQuota: 1_000_000, TokenGroup: "default",
+			UserId: 7, UserGroup: "default", UsingGroup: "default", UserQuota: decimal.NewFromInt(1_000_000), TokenGroup: "default",
 			OriginModelName: "rp-video-1", Billing: billing,
 			TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: taskID, LockedChannel: &channel},
 		}
@@ -526,7 +530,7 @@ export function egress(ctx, req) {
 		require.NoError(t, database.Where("type = ?", logType).Order("id DESC").First(&entry).Error)
 		return entry
 	}
-	quota := func() int {
+	quota := func() decimal.Decimal {
 		var user model.User
 		require.NoError(t, database.First(&user, 7).Error)
 		return user.Quota
@@ -540,7 +544,7 @@ export function egress(ctx, req) {
 	assert.JSONEq(t, `{"code":"request_rejected","message":"No task (code: blocked.task)","data":null}`, recorder.Body.String())
 	assert.NotContains(t, billing.events, "reserve")
 	assert.Empty(t, sent)
-	assert.Equal(t, 1_000_000, quota())
+	assert.True(t, decimal.NewFromInt(1_000_000).Equal(quota()), "quota = %s", quota())
 	errorLog := lastLog(model.LogTypeError)
 	assert.Zero(t, errorLog.ChannelId)
 	assert.JSONEq(t, `[{"plugin":"rp-task","name":{"en":"Task"},"stage":"ingress","rejected":{"code":"blocked.task"}}]`, gjson.Get(errorLog.Other, "request_plugins").Raw)
@@ -560,8 +564,8 @@ export function egress(ctx, req) {
 	assert.JSONEq(t, `[{"plugin":"rp-task","name":{"en":"Task"},"stage":"ingress","changes":[{"op":"replace","path":"prompt","value":"mail [email] a cat"}]}]`, gjson.Get(consumeLog.Other, "request_plugins").Raw)
 	assert.Equal(t, "redact", gjson.Get(consumeLog.Other, "admin_info.request_plugins.0.instance").Str)
 	assert.NotContains(t, consumeLog.Other, "a@b.c")
-	charged := 1_000_000 - quota()
-	assert.Positive(t, charged)
+	charged := decimal.NewFromInt(1_000_000).Sub(quota())
+	assert.True(t, charged.GreaterThan(decimal.Zero), "charged = %s", charged)
 
 	// Egress reads the body the task plugin built, after the reserve: its
 	// stop sends nothing and the existing refund gives the quota back.
@@ -576,7 +580,7 @@ export function egress(ctx, req) {
 	assert.Equal(t, "task mail [email] a cat (code: blocked.egress)", taskErr.Message)
 	assert.Equal(t, []string{"reserve", "refund"}, billing.events)
 	assert.Empty(t, sent)
-	assert.Equal(t, before, quota())
+	assert.True(t, before.Equal(quota()), "quota %s vs %s", before, quota())
 	errorLog = lastLog(model.LogTypeError)
 	assert.Equal(t, channel.Id, errorLog.ChannelId)
 	assert.JSONEq(t, `{"plugin":"rp-task","name":{"en":"Task"},"stage":"egress","rejected":{"code":"blocked.egress"}}`, gjson.Get(errorLog.Other, `request_plugins.#(stage=="egress")`).Raw)
@@ -604,7 +608,7 @@ func TestNativeRouteDecodesTheIngressBody(t *testing.T) {
 		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousModelRatios))
 		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: "[]"}))
 	})
-	require.NoError(t, database.Create(&model.User{Id: 7, Username: "native-ingress-user", Group: "default", Quota: 1_000_000}).Error)
+	require.NoError(t, database.Create(&model.User{Id: 7, Username: "native-ingress-user", Group: "default", Quota: decimal.NewFromInt(1_000_000)}).Error)
 
 	var sent string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -635,12 +639,12 @@ export function ingress(ctx, req) {
 	common.SetContextKey(c, constant.ContextKeyUserId, 7)
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
-	common.SetContextKey(c, constant.ContextKeyUserQuota, 1_000_000)
+	common.SetContextKey(c, constant.ContextKeyUserQuota, decimal.NewFromInt(1_000_000))
 	middleware.PrepareTaskPluginRoute()(c)
 	require.False(t, c.IsAborted(), recorder.Body.String())
 	require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channel, "kling-v3"))
 	relayInfo := &relaycommon.RelayInfo{
-		UserId: 7, UserGroup: "default", UsingGroup: "default", UserQuota: 1_000_000, TokenGroup: "default",
+		UserId: 7, UserGroup: "default", UsingGroup: "default", UserQuota: decimal.NewFromInt(1_000_000), TokenGroup: "default",
 		OriginModelName: "kling-v3", Billing: &nativeRouteBilling{userID: 7},
 		TaskRelayInfo: &relaycommon.TaskRelayInfo{Action: c.GetString("task_action"), PublicTaskID: "task_kling_ingress", LockedChannel: &channel},
 	}

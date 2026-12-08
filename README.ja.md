@@ -105,7 +105,7 @@ NextRouter は [`QuantumNous/new-api`](https://github.com/QuantumNous/new-api)�
 <!-- FORK-DELTA: NextRouter changes vs upstream QuantumNous/new-api.
      Update after merging any fork-only branch.
      Completeness check: git log --oneline --no-merges upstream/main..HEAD
-     Last verified: 2026-12-06 -->
+     Last verified: 2026-12-07 -->
 
 ## ✨ NextRouter の新機能
 
@@ -152,6 +152,7 @@ NextRouter は [`QuantumNous/new-api`](https://github.com/QuantumNous/new-api)�
 ### 💰 ウォレットと決済
 
 - カスタム通貨（CUSTOM）モードと Waffo Pancake 決済プロバイダーのウォレット金額表示を修正。
+- 基軸通貨単一元帳（`decimal(24,8)`）＋記号カスタマイズ——課金・残高・ログを基軸通貨で統一決済し、上流の quota 単位から完全に分岐。
 
 ### 📦 リリースとデプロイ
 

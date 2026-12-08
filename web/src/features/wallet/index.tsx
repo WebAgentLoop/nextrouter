@@ -21,9 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
-import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
-import { topupAmountToUSD } from '@/lib/currency'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
@@ -83,15 +81,10 @@ export function Wallet(props: WalletProps) {
   const [showSubscriptionPanel, setShowSubscriptionPanel] = useState(true)
 
   const { status } = useStatus()
-  const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
 
-  // Calculate effective exchange rate - when display type is USD, use rate of 1
-  const effectiveUsdExchangeRate = useMemo(() => {
-    return currency?.quotaDisplayType === 'USD'
-      ? 1
-      : currency?.usdExchangeRate || 1
-  }, [currency?.quotaDisplayType, currency?.usdExchangeRate])
+  // Phase 4a: ledger amounts are base money; no display-currency conversion.
+  const effectiveUsdExchangeRate = 1
 
   const {
     amount: paymentAmount,
@@ -296,12 +289,9 @@ export function Wallet(props: WalletProps) {
     ? topupInfo?.waffo_pancake_currency
     : undefined
   // Map the gateway-specific unit price onto the card's priceRatio so the
-  // displayed charge matches the legacy computation:
-  // topupAmountToUSD(preset) * paymentUnitPrice * topupGroupRatio.
+  // displayed charge matches: baseMoney(preset) * paymentUnitPrice * topupGroupRatio.
   const cardPriceRatio =
-    topupAmountToUSD(1) *
-    paymentUnitPrice *
-    (topupInfo?.topup_group_ratio ?? 1)
+    paymentUnitPrice * (topupInfo?.topup_group_ratio ?? 1)
 
   const handleSubscriptionAvailabilityChange = useCallback(
     (available: boolean) => {
@@ -363,6 +353,7 @@ export function Wallet(props: WalletProps) {
                 topupInfo={topupInfo}
                 onAvailabilityChange={handleSubscriptionAvailabilityChange}
                 userQuota={user?.quota}
+                userMoney={user?.money}
                 onPurchaseSuccess={fetchUser}
               />
             </div>
@@ -398,6 +389,7 @@ export function Wallet(props: WalletProps) {
         onOpenChange={setTransferDialogOpen}
         onConfirm={handleTransfer}
         availableQuota={user?.aff_quota ?? 0}
+        availableMoney={user?.aff_money}
         transferring={transferring}
       />
 

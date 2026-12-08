@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -144,12 +145,11 @@ func InitOptionMap() {
 	common.OptionMap["WeChatAccountQRCodeImageURL"] = ""
 	common.OptionMap["TurnstileSiteKey"] = ""
 	common.OptionMap["TurnstileSecretKey"] = ""
-	common.OptionMap["QuotaForNewUser"] = strconv.Itoa(common.QuotaForNewUser)
-	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
-	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)
+	common.OptionMap["QuotaForNewUser"] = common.QuotaForNewUser.String()
+	common.OptionMap["QuotaForInviter"] = common.QuotaForInviter.String()
+	common.OptionMap["QuotaForInvitee"] = common.QuotaForInvitee.String()
 	common.OptionMap["QuotaRemindEnabled"] = strconv.FormatBool(common.QuotaRemindEnabled)
-	common.OptionMap["QuotaRemindThreshold"] = strconv.Itoa(common.QuotaRemindThreshold)
-	common.OptionMap["PreConsumedQuota"] = strconv.Itoa(common.PreConsumedQuota)
+	common.OptionMap["QuotaRemindThreshold"] = common.QuotaRemindThreshold.String()
 	common.OptionMap["ModelRequestRateLimitCount"] = strconv.Itoa(setting.ModelRequestRateLimitCount)
 	common.OptionMap["ModelRequestRateLimitDurationMinutes"] = strconv.Itoa(setting.ModelRequestRateLimitDurationMinutes)
 	common.OptionMap["ModelRequestRateLimitSuccessCount"] = strconv.Itoa(setting.ModelRequestRateLimitSuccessCount)
@@ -168,7 +168,9 @@ func InitOptionMap() {
 	common.OptionMap["TopUpLink"] = common.TopUpLink
 	//common.OptionMap["ChatLink"] = common.ChatLink
 	//common.OptionMap["ChatLink2"] = common.ChatLink2
-	common.OptionMap["QuotaPerUnit"] = strconv.FormatFloat(common.QuotaPerUnit, 'f', -1, 64)
+	// Single-track ledger: base-currency symbol/rate flat aliases.
+	common.OptionMap["BaseCurrencySymbol"] = operation_setting.GetBaseCurrencySymbol()
+	common.OptionMap["BillingRate"] = strconv.FormatFloat(operation_setting.GetBillingRate(), 'f', -1, 64)
 	common.OptionMap["RetryTimes"] = strconv.Itoa(common.RetryTimes)
 	common.OptionMap["DataExportInterval"] = strconv.Itoa(common.DataExportInterval)
 	common.OptionMap["DataExportDefaultTime"] = common.DataExportDefaultTime
@@ -276,6 +278,9 @@ func validateOptionValue(key string, value string) error {
 		return errLegacyRetireAtReadOnly
 	}
 	if err := operation_setting.ValidateQuotaOption(key, value); err != nil {
+		return err
+	}
+	if err := operation_setting.ValidateGeneralSettingOption(key, value); err != nil {
 		return err
 	}
 	if err := operation_setting.ValidateEpaySignOption(key, value); err != nil {
@@ -686,15 +691,29 @@ func updateOptionMap(key string, value string) (err error) {
 	case "TurnstileSecretKey":
 		common.TurnstileSecretKey = value
 	case "QuotaForNewUser":
-		common.QuotaForNewUser, _ = strconv.Atoi(value)
+		if v, err := decimal.NewFromString(value); err == nil {
+			common.QuotaForNewUser = v
+		} else {
+			common.QuotaForNewUser = decimal.Zero
+		}
 	case "QuotaForInviter":
-		common.QuotaForInviter, _ = strconv.Atoi(value)
+		if v, err := decimal.NewFromString(value); err == nil {
+			common.QuotaForInviter = v
+		} else {
+			common.QuotaForInviter = decimal.Zero
+		}
 	case "QuotaForInvitee":
-		common.QuotaForInvitee, _ = strconv.Atoi(value)
+		if v, err := decimal.NewFromString(value); err == nil {
+			common.QuotaForInvitee = v
+		} else {
+			common.QuotaForInvitee = decimal.Zero
+		}
 	case "QuotaRemindThreshold":
-		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
-	case "PreConsumedQuota":
-		common.PreConsumedQuota, _ = strconv.Atoi(value)
+		if v, err := decimal.NewFromString(value); err == nil {
+			common.QuotaRemindThreshold = v
+		} else {
+			common.QuotaRemindThreshold = decimal.Zero
+		}
 	case "ModelRequestRateLimitCount":
 		setting.ModelRequestRateLimitCount, _ = strconv.Atoi(value)
 	case "ModelRequestRateLimitDurationMinutes":
@@ -739,8 +758,17 @@ func updateOptionMap(key string, value string) (err error) {
 	//	common.ChatLink2 = value
 	case "ChannelDisableThreshold":
 		common.ChannelDisableThreshold, _ = strconv.ParseFloat(value, 64)
-	case "QuotaPerUnit":
-		common.QuotaPerUnit, _ = strconv.ParseFloat(value, 64)
+	case "BaseCurrencySymbol":
+		// Flat alias for general_setting.base_currency_symbol (dotted writes
+		// flow through handleConfigUpdate above).
+		if cfg := config.GlobalConfig.Get("general_setting"); cfg != nil {
+			_ = config.UpdateConfigFromMap(cfg, map[string]string{"base_currency_symbol": value})
+		}
+	case "BillingRate":
+		// Flat alias for general_setting.billing_rate.
+		if cfg := config.GlobalConfig.Get("general_setting"); cfg != nil {
+			_ = config.UpdateConfigFromMap(cfg, map[string]string{"billing_rate": value})
+		}
 	case "AutomaticDisableKeywords":
 		operation_setting.AutomaticDisableKeywordsFromString(value)
 	case "AutomaticDisableStatusCodes":

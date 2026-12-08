@@ -738,8 +738,8 @@ async function renderAdjustmentSync(
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
-      quotaDisplayType: 'CNY',
-      usdExchangeRate: 7,
+      baseCurrencySymbol: '¥',
+      billingRate: 7,
     },
   })
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
@@ -872,8 +872,8 @@ it('applies bulk changes only to existing selections, allows row overrides and s
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
-        quotaDisplayType: 'CNY',
-        usdExchangeRate: 8,
+        baseCurrencySymbol: '¥',
+        billingRate: 8,
       },
     })
   )
@@ -1049,8 +1049,8 @@ it('blocks unsupported expressions until restored and disables conversion for in
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
-        quotaDisplayType: 'CNY',
-        usdExchangeRate: 0,
+        baseCurrencySymbol: '¥',
+        billingRate: 0,
       },
     })
   )
@@ -1071,10 +1071,8 @@ it('uses the custom currency rate and blocks an invalid rate after a conversion 
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
-        quotaDisplayType: 'CUSTOM',
-        customCurrencySymbol: '€',
-        customCurrencyExchangeRate: 2,
-        usdExchangeRate: 7,
+        baseCurrencySymbol: '€',
+        billingRate: 2,
       },
     })
   )
@@ -1100,9 +1098,8 @@ it('uses the custom currency rate and blocks an invalid rate after a conversion 
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
-        quotaDisplayType: 'CUSTOM',
-        customCurrencySymbol: '€',
-        customCurrencyExchangeRate: 0,
+        baseCurrencySymbol: '€',
+        billingRate: 0,
       },
     })
   )
@@ -1256,8 +1253,8 @@ it('disables both batch shortcuts when the configured exchange rate becomes inva
       .setConfig({
         currency: {
           ...DEFAULT_CURRENCY_CONFIG,
-          quotaDisplayType: 'CNY',
-          usdExchangeRate: 0,
+          baseCurrencySymbol: '¥',
+          billingRate: 0,
         },
       })
   )

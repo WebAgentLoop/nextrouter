@@ -1,6 +1,9 @@
 package controller
 
-import "github.com/QuantumNous/new-api/model"
+import (
+	"github.com/QuantumNous/new-api/model"
+	"github.com/shopspring/decimal"
+)
 
 func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, requestData map[string]any) bool {
 	if _, ok := requestData["type"]; ok && channel.Type != origin.Type {
@@ -108,7 +111,7 @@ func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]an
 		channel.BalanceUpdatedTime = 0
 	}
 	if _, ok := requestData["used_quota"]; ok {
-		channel.UsedQuota = 0
+		channel.UsedQuota = decimal.Zero
 	}
 	if _, ok := requestData["balance_detail"]; ok {
 		channel.BalanceDetail = nil

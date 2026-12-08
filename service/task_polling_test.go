@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/stretchr/testify/assert"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 )
 
@@ -120,8 +121,8 @@ func (a *taskPollingFetchAdaptor) ParseTaskResult(*model.Task, *http.Response, [
 	return &relaycommon.TaskInfo{Status: model.TaskStatusInProgress}, nil
 }
 
-func (a *taskPollingFetchAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
-	return 0
+func (a *taskPollingFetchAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) decimal.Decimal {
+	return decimal.Zero
 }
 
 func (a *taskPollingFetchAdaptor) fetchCount() int {
@@ -323,7 +324,7 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 		units       float64
 		actualQuota int
 	}{
-		{name: "success with usage", status: model.TaskStatusSuccess, units: 3, actualQuota: 3_000},
+		{name: "success with usage", status: model.TaskStatusSuccess, units: 3, actualQuota: 3},
 		{name: "failure with usage", status: model.TaskStatusFailure, units: 3, actualQuota: 0},
 		{name: "success with zero usage", status: model.TaskStatusSuccess, units: 0, actualQuota: 0},
 		{name: "failure with zero usage", status: model.TaskStatusFailure, units: 0, actualQuota: 0},
@@ -349,7 +350,7 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 				ExprString:       expression,
 				ExprHash:         billingexpr.ExprHashString(expression),
 				GroupRatio:       1,
-				QuotaPerUnit:     1_000,
+				BillingRate: 1,
 				ExprVersion:      1,
 				TaskUsageBilling: true,
 			}
@@ -375,7 +376,7 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 			var persisted model.Task
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 			assert.Equal(t, testCase.status, persisted.Status)
-			assert.Equal(t, testCase.actualQuota, persisted.Quota)
+			assert.True(t, decimal.NewFromInt(int64(testCase.actualQuota)).Equal(persisted.Quota))
 			var persistedData map[string]any
 			require.NoError(t, common.Unmarshal(persisted.Data, &persistedData))
 			assert.Equal(t, "must-be-preserved", persistedData["provider_payload"])
@@ -414,7 +415,7 @@ func TestUpdateBatchTasksRefundsFailedTieredTask(t *testing.T) {
 		ExprString:       expression,
 		ExprHash:         billingexpr.ExprHashString(expression),
 		GroupRatio:       1,
-		QuotaPerUnit:     1_000,
+		BillingRate: 1,
 		ExprVersion:      1,
 		TaskUsageBilling: true,
 		UsageFacts:       map[string]any{"units": float64(5)},
@@ -436,14 +437,14 @@ func TestUpdateBatchTasksRefundsFailedTieredTask(t *testing.T) {
 	var persisted model.Task
 	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 	assert.EqualValues(t, model.TaskStatusFailure, persisted.Status)
-	assert.Zero(t, persisted.Quota)
+	assert.True(t, persisted.Quota.IsZero())
 	assert.Equal(t, initialQuota+preConsumedQuota, getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain+preConsumedQuota, getTokenRemainQuota(t, tokenID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, preConsumedQuota, log.Quota)
+	assert.True(t, decimal.NewFromInt(int64(preConsumedQuota)).Equal(log.Quota), "log quota = %s", log.Quota)
 	var other map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
 	assert.Equal(t, "tiered_expr", other["billing_mode"])
@@ -714,7 +715,7 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	var reloaded model.Task
 	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
 	assert.EqualValues(t, model.TaskStatusFailure, reloaded.Status)
-	assert.Zero(t, reloaded.Quota)
+	assert.True(t, reloaded.Quota.IsZero())
 	assert.Equal(t, initialUserQuota+taskQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialTokenQuota+taskQuota, getTokenRemainQuota(t, tokenID))
 	assert.Equal(t, int64(1), countLogs(t))
@@ -763,7 +764,7 @@ func TestRunTaskPollingOnceContinuesAtFullProgress(t *testing.T) {
 					task := seedPollingTask(t, channelID, "task_progress", "upstream_progress")
 					task.Action = action
 					task.UserId = userID
-					task.Quota = taskQuota
+					task.Quota = decimal.NewFromInt(int64(taskQuota))
 					task.SubmitTime = time.Now().Unix()
 					require.NoError(t, model.DB.Save(task).Error)
 					adaptor := &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{
@@ -792,11 +793,11 @@ func TestRunTaskPollingOnceContinuesAtFullProgress(t *testing.T) {
 					assert.EqualValues(t, terminal, persisted.Status)
 					assert.NotZero(t, persisted.FinishTime)
 					if terminal == model.TaskStatusFailure {
-						assert.Zero(t, persisted.Quota)
+						assert.True(t, persisted.Quota.IsZero())
 						assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
 						assert.EqualValues(t, 1, countLogs(t))
 					} else {
-						assert.Equal(t, taskQuota, persisted.Quota)
+						assert.True(t, decimal.NewFromInt(int64(taskQuota)).Equal(persisted.Quota))
 						assert.Equal(t, initialQuota, getUserQuota(t, userID))
 						assert.Zero(t, countLogs(t))
 					}
@@ -846,8 +847,8 @@ func TestSweepTimedOutTasksHonorsRefundRolloutBoundary(t *testing.T) {
 	require.NoError(t, model.DB.First(&reloadedModern, modernTask.ID).Error)
 	assert.EqualValues(t, model.TaskStatusFailure, reloadedLegacy.Status)
 	assert.EqualValues(t, model.TaskStatusFailure, reloadedModern.Status)
-	assert.Zero(t, reloadedLegacy.Quota)
-	assert.Zero(t, reloadedModern.Quota)
+	assert.True(t, reloadedLegacy.Quota.IsZero())
+	assert.True(t, reloadedModern.Quota.IsZero())
 	assert.Contains(t, reloadedLegacy.FailReason, "old system")
 	assert.Equal(t, "Task timed out", reloadedModern.FailReason)
 	assert.Equal(t, initialQuota+modernTaskQuota, getUserQuota(t, userID))
@@ -882,11 +883,11 @@ func TestSweepTimedOutTasksAtTheDefaultDeadline(t *testing.T) {
 	require.NoError(t, model.DB.First(&reloadedRunning, running.ID).Error)
 	require.NoError(t, model.DB.First(&reloadedStuck, stuck.ID).Error)
 	assert.NotEqualValues(t, model.TaskStatusFailure, reloadedRunning.Status)
-	assert.Equal(t, taskQuota, reloadedRunning.Quota)
+	assert.True(t, decimal.NewFromInt(int64(taskQuota)).Equal(reloadedRunning.Quota), "quota = %s", reloadedRunning.Quota)
 	assert.EqualValues(t, model.TaskStatusFailure, reloadedStuck.Status)
 	assert.Equal(t, "Task timed out", reloadedStuck.FailReason)
 	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
-	assert.Zero(t, reloadedStuck.Quota)
+	assert.True(t, reloadedStuck.Quota.IsZero())
 	sweepTimedOutTasks(context.Background())
 	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
 	assert.EqualValues(t, 1, countLogs(t), "a timed out task is refunded only once")
@@ -924,8 +925,8 @@ func (a *scriptedPollingAdaptor) ParseTaskResult(*model.Task, *http.Response, []
 	}
 	return &relaycommon.TaskInfo{Status: model.TaskStatusInProgress}, nil
 }
-func (a *scriptedPollingAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) int {
-	return 0
+func (a *scriptedPollingAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) decimal.Decimal {
+	return decimal.Zero
 }
 
 type scriptedBatchPollingAdaptor struct {
@@ -1076,7 +1077,7 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 			if testCase.wantRefund {
 				assert.Equal(t, initialQuota+preConsumed, getUserQuota(t, userID))
 				assert.Equal(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
-				assert.Zero(t, persisted.Quota)
+				assert.True(t, persisted.Quota.IsZero())
 				log := getLastLog(t)
 				require.NotNil(t, log)
 				assert.Equal(t, model.LogTypeRefund, log.Type)
@@ -1154,7 +1155,7 @@ func TestUpdateBatchTasksPollClassification(t *testing.T) {
 			}
 			if testCase.wantRefund {
 				assert.Equal(t, initialQuota+preConsumed, getUserQuota(t, userID))
-				assert.Zero(t, persisted.Quota)
+				assert.True(t, persisted.Quota.IsZero())
 			} else {
 				assert.Equal(t, initialQuota, getUserQuota(t, userID))
 			}

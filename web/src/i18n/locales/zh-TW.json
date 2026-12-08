@@ -7613,10 +7613,10 @@
     "Vendor management": "供應商管理",
     "Vendor Name": "供應商名稱",
     "Vendor Name *": "供應商名稱 *",
-    "Vendor updated successfully": "供應商更新成功",
     "Vendor name and icon must not exceed 128 characters.": "供應商名稱與圖示識別碼皆不得超過 128 個字元。",
     "Vendor name is required": "供應商名稱不得為空",
     "Vendor path": "廠商路徑",
+    "Vendor updated successfully": "供應商更新成功",
     "Vendor:": "供應商：",
     "Vendors": "供應商",
     "Vendors ranked by aggregated token volume": "廠商按聚合 Token 用量排序",
@@ -7830,8 +7830,8 @@
     "Welcome back!": "歡迎回來！",
     "Welcome to our New API...": "歡迎使用我們的 New API...",
     "Well-Known URL": "Well-Known URL",
-    "What is 15% of 240, then divide by 6?": "240 的 15% 是多少？然後再除以 6",
     "Well-Known URL must start with http:// or https://": "Well-Known URL 必須以 http:// 或 https:// 開頭",
+    "What is 15% of 240, then divide by 6?": "240 的 15% 是多少？然後再除以 6",
     "What do you want to change?": "你想修改什麼？",
     "What the usage log shows": "使用日誌裡會顯示",
     "What this plugin can reach": "這個外掛能接觸到的內容",
@@ -7954,6 +7954,13 @@
     "Zhipu V4": "智譜 V4",
     "Zoom": "縮放",
     "Plugin routes": "外掛路由",
-    "{{on}} of {{total}} on": "已開啟 {{on}}/{{total}}"
+    "{{on}} of {{total}} on": "已開啟 {{on}}/{{total}}",
+    "Base Currency Symbol": "Base Currency Symbol",
+    "Base currency symbol is required": "Base currency symbol is required",
+    "Billing Rate": "Billing Rate",
+    "Prefix used when displaying balances": "Prefix used when displaying balances",
+    "USD to base currency multiplier for billing": "USD to base currency multiplier for billing",
+    "e.g. $": "e.g. $",
+    "e.g. 7 means 1 USD = 7 base units": "e.g. 7 means 1 USD = 7 base units"
   }
 }

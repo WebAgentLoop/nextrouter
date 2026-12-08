@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -163,8 +162,8 @@ type SubscriptionPlan struct {
 	Subtitle string `json:"subtitle" gorm:"type:varchar(255);default:''"`
 
 	// Display money amount (follow existing code style: float64 for money)
-	PriceAmount float64 `json:"price_amount" gorm:"type:decimal(10,6);not null;default:0"`
-	Currency    string  `json:"currency" gorm:"type:varchar(8);not null;default:'USD'"`
+	PriceAmount decimal.Decimal `json:"price_amount" gorm:"type:decimal(24,8);not null;default:0"`
+	Currency    string          `json:"currency" gorm:"type:varchar(8);not null;default:'USD'"`
 
 	DurationUnit  string `json:"duration_unit" gorm:"type:varchar(16);not null;default:'month'"`
 	DurationValue int    `json:"duration_value" gorm:"type:int;not null;default:1"`
@@ -192,7 +191,7 @@ type SubscriptionPlan struct {
 	DowngradeGroup string `json:"downgrade_group" gorm:"type:varchar(64);default:''"`
 
 	// Total quota (amount in quota units, 0 = unlimited)
-	TotalAmount int64 `json:"total_amount" gorm:"type:bigint;not null;default:0"`
+	TotalAmount decimal.Decimal `json:"total_amount" gorm:"type:decimal(24,8);not null;default:0"`
 
 	// Quota reset period for plan
 	QuotaResetPeriod        string `json:"quota_reset_period" gorm:"type:varchar(16);default:'never'"`
@@ -225,10 +224,10 @@ func (p *SubscriptionPlan) NormalizeDefaults() {
 
 // Subscription order (payment -> webhook -> create UserSubscription)
 type SubscriptionOrder struct {
-	Id     int     `json:"id"`
-	UserId int     `json:"user_id" gorm:"index"`
-	PlanId int     `json:"plan_id" gorm:"index"`
-	Money  float64 `json:"money"`
+	Id     int             `json:"id"`
+	UserId int             `json:"user_id" gorm:"index"`
+	PlanId int             `json:"plan_id" gorm:"index"`
+	Money  decimal.Decimal `json:"money" gorm:"type:decimal(24,8);default:0"`
 
 	TradeNo         string `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string `json:"payment_method" gorm:"type:varchar(50)"`
@@ -268,8 +267,8 @@ type UserSubscription struct {
 	UserId int `json:"user_id" gorm:"index;index:idx_user_sub_active,priority:1"`
 	PlanId int `json:"plan_id" gorm:"index"`
 
-	AmountTotal int64 `json:"amount_total" gorm:"type:bigint;not null;default:0"`
-	AmountUsed  int64 `json:"amount_used" gorm:"type:bigint;not null;default:0"`
+	AmountTotal decimal.Decimal `json:"amount_total" gorm:"type:decimal(24,8);not null;default:0"`
+	AmountUsed  decimal.Decimal `json:"amount_used" gorm:"type:decimal(24,8);not null;default:0"`
 
 	StartTime int64  `json:"start_time" gorm:"bigint"`
 	EndTime   int64  `json:"end_time" gorm:"bigint;index;index:idx_user_sub_active,priority:3"`
@@ -550,7 +549,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		UserId:              userId,
 		PlanId:              plan.Id,
 		AmountTotal:         plan.TotalAmount,
-		AmountUsed:          0,
+		AmountUsed:          decimal.Zero,
 		StartTime:           now.Unix(),
 		EndTime:             endUnix,
 		Status:              "active",
@@ -589,7 +588,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	}
 	var logUserId int
 	var logPlanTitle string
-	var logMoney float64
+	var logMoney decimal.Decimal
 	var logPaymentMethod string
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -655,7 +654,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	if logUserId > 0 {
 		RecordLog(logUserId, LogTypeTopup, common.NewMessage("Subscription purchased, plan: {{plan}}, payment amount: {{amount}}, payment method: {{method}}", map[string]any{
 			"plan":   logPlanTitle,
-			"amount": fmt.Sprintf("%.2f", logMoney),
+			"amount": logMoney.StringFixed(2),
 			"method": logPaymentMethod,
 		}))
 	}
@@ -667,12 +666,16 @@ func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 		return errors.New("invalid subscription order")
 	}
 	now := common.GetTimestamp()
+	// Single-track: SubscriptionOrder.Money already stores base money
+	// (plan.PriceAmount is a base amount). The TopUp mirror carries no wallet
+	// credit (money lives in UserSubscription); Amount mirrors Money for
+	// admin visibility.
 	var topup TopUp
 	if err := tx.Where("trade_no = ?", order.TradeNo).First(&topup).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			topup = TopUp{
 				UserId:        order.UserId,
-				Amount:        0,
+				Amount:        order.Money,
 				Money:         order.Money,
 				TradeNo:       order.TradeNo,
 				PaymentMethod: order.PaymentMethod,
@@ -685,6 +688,7 @@ func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 		return err
 	}
 	topup.Money = order.Money
+	topup.Amount = order.Money
 	if topup.PaymentMethod == "" {
 		topup.PaymentMethod = order.PaymentMethod
 	} else if topup.PaymentMethod != order.PaymentMethod {
@@ -755,17 +759,16 @@ func AdminBindSubscription(userId int, planId int, sourceNote string) (*common.M
 	return nil, nil
 }
 
-func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
-	if priceAmount <= 0 {
-		return 0, nil
+func calcSubscriptionBalanceMoney(priceAmount decimal.Decimal) (decimal.Decimal, error) {
+	if priceAmount.LessThanOrEqual(decimal.Zero) {
+		return decimal.Zero, nil
 	}
-	if common.QuotaPerUnit <= 0 {
-		return 0, common.NewMessage("Quota unit is misconfigured")
+	// Single-track: plan.PriceAmount already stores base money.
+	money, err := common.MoneyFromDecimalStrict(priceAmount)
+	if err != nil {
+		return decimal.Zero, ErrInvalidTopUpQuota
 	}
-	quota := decimal.NewFromFloat(priceAmount).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
-		Ceil()
-	return common.WalletQuotaFromDecimalStrict(quota)
+	return money, nil
 }
 
 // PurchaseSubscriptionWithBalance creates a subscription by deducting the user's wallet quota.
@@ -775,8 +778,8 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 	}
 
 	var logPlanTitle string
-	var logMoney float64
-	var chargedQuota int
+	var logMoney decimal.Decimal
+	var chargedMoney decimal.Decimal
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		plan, err := getSubscriptionPlanByIdTx(tx, planId)
@@ -786,14 +789,14 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		if !plan.Enabled {
 			return common.NewMessage("Subscription plan is not enabled")
 		}
-		if plan.PriceAmount < 0 {
+		if plan.PriceAmount.IsNegative() {
 			return common.NewMessage("Price cannot be negative")
 		}
 		if plan.AllowBalancePay != nil && !*plan.AllowBalancePay {
 			return common.NewMessage("This plan does not allow balance redemption")
 		}
 
-		requiredQuota, err := calcSubscriptionBalanceQuota(plan.PriceAmount)
+		requiredMoney, err := calcSubscriptionBalanceMoney(plan.PriceAmount)
 		if err != nil {
 			return err
 		}
@@ -802,12 +805,12 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		if err := lockForUpdate(tx).Where("id = ?", userId).First(&user).Error; err != nil {
 			return err
 		}
-		if requiredQuota > 0 && user.Quota < requiredQuota {
+		if requiredMoney.GreaterThan(decimal.Zero) && user.Quota.LessThan(requiredMoney) {
 			return common.NewMessage("Insufficient balance")
 		}
-		if requiredQuota > 0 {
+		if requiredMoney.GreaterThan(decimal.Zero) {
 			if err := tx.Model(&User{}).Where("id = ?", userId).
-				Update("quota", gorm.Expr("quota - ?", requiredQuota)).Error; err != nil {
+				Update("quota", gorm.Expr("quota - ?", requiredMoney.String())).Error; err != nil {
 				return err
 			}
 		}
@@ -819,6 +822,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 
 		now := common.GetTimestamp()
 		tradeNo := fmt.Sprintf("SUBBALUSR%dNO%s%d", userId, common.GetRandomString(6), time.Now().UnixNano())
+		// Base-currency semantics: plan.PriceAmount is already base money.
 		order := &SubscriptionOrder{
 			UserId:          userId,
 			PlanId:          plan.Id,
@@ -829,7 +833,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 			Status:          common.TopUpStatusSuccess,
 			CreateTime:      now,
 			CompleteTime:    now,
-			ProviderPayload: fmt.Sprintf("charged_quota=%d", requiredQuota),
+			ProviderPayload: fmt.Sprintf("charged_money=%s", requiredMoney.String()),
 		}
 		if err := tx.Create(order).Error; err != nil {
 			return err
@@ -837,7 +841,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 
 		logPlanTitle = plan.Title
 		logMoney = plan.PriceAmount
-		chargedQuota = requiredQuota
+		chargedMoney = requiredMoney
 		if subscription.PrevUserGroup != "" {
 			upgradeGroup = strings.TrimSpace(subscription.UpgradeGroup)
 		}
@@ -847,8 +851,8 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 		return err
 	}
 
-	if chargedQuota > 0 {
-		if err := cacheDecrUserQuota(userId, int64(chargedQuota)); err != nil {
+	if chargedMoney.GreaterThan(decimal.Zero) {
+		if err := cacheDecrUserQuota(userId, common.MoneyToMinor(chargedMoney)); err != nil {
 			common.SysLog(common.LogText("failed to decrease user quota cache after subscription balance purchase: %s", err.Error()))
 		}
 	}
@@ -857,8 +861,8 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 	}
 	RecordLog(userId, LogTypeTopup, common.NewMessage("Subscription purchased with balance, plan: {{plan}}, payment amount: {{amount}}, quota deducted: {{quota}}", map[string]any{
 		"plan":   logPlanTitle,
-		"amount": fmt.Sprintf("%.2f", logMoney),
-		"quota":  chargedQuota,
+		"amount": logMoney.StringFixed(2),
+		"quota":  chargedMoney.StringFixed(8),
 	}))
 	return nil
 }
@@ -1032,7 +1036,7 @@ func resetUserSubscriptionTx(tx *gorm.DB, sub *UserSubscription, plan *Subscript
 	if tx == nil || sub == nil || plan == nil {
 		return errors.New("invalid reset args")
 	}
-	sub.AmountUsed = 0
+	sub.AmountUsed = decimal.Zero
 	if advanceResetTime {
 		nextReset := calcNextResetTime(time.Unix(now, 0), plan, sub.EndTime)
 		sub.NextResetTime = nextReset
@@ -1149,10 +1153,10 @@ func AdminResetPlanSubscriptions(planId int, advanceResetTime bool) (*Subscripti
 
 type SubscriptionPreConsumeResult struct {
 	UserSubscriptionId int
-	PreConsumed        int64
-	AmountTotal        int64
-	AmountUsedBefore   int64
-	AmountUsedAfter    int64
+	PreConsumed        decimal.Decimal
+	AmountTotal        decimal.Decimal
+	AmountUsedBefore   decimal.Decimal
+	AmountUsedAfter    decimal.Decimal
 }
 
 // ExpireDueSubscriptions marks expired subscriptions and handles group downgrade.
@@ -1255,14 +1259,14 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 
 // SubscriptionPreConsumeRecord stores idempotent pre-consume operations per request.
 type SubscriptionPreConsumeRecord struct {
-	Id                 int    `json:"id"`
-	RequestId          string `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
-	UserId             int    `json:"user_id" gorm:"index"`
-	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index"`
-	PreConsumed        int64  `json:"pre_consumed" gorm:"type:bigint;not null;default:0"`
-	Status             string `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
-	CreatedAt          int64  `json:"created_at" gorm:"bigint"`
-	UpdatedAt          int64  `json:"updated_at" gorm:"bigint;index"`
+	Id                 int             `json:"id"`
+	RequestId          string          `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
+	UserId             int             `json:"user_id" gorm:"index"`
+	UserSubscriptionId int             `json:"user_subscription_id" gorm:"index"`
+	PreConsumed        decimal.Decimal `json:"pre_consumed" gorm:"type:decimal(24,8);not null;default:0"`
+	Status             string          `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
+	CreatedAt          int64           `json:"created_at" gorm:"bigint"`
+	UpdatedAt          int64           `json:"updated_at" gorm:"bigint;index"`
 }
 
 func (r *SubscriptionPreConsumeRecord) BeforeCreate(tx *gorm.DB) error {
@@ -1307,21 +1311,21 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 		}
 		return nil
 	}
-	sub.AmountUsed = 0
+	sub.AmountUsed = decimal.Zero
 	sub.LastResetTime = base.Unix()
 	sub.NextResetTime = next
 	return tx.Save(sub).Error
 }
 
 // PreConsumeUserSubscription pre-consumes from any active subscription total quota.
-func PreConsumeUserSubscription(requestId string, userId int, modelName string, quotaType int, amount int64) (*SubscriptionPreConsumeResult, error) {
+func PreConsumeUserSubscription(requestId string, userId int, modelName string, quotaType int, amount decimal.Decimal) (*SubscriptionPreConsumeResult, error) {
 	if userId <= 0 {
 		return nil, errors.New("invalid userId")
 	}
 	if strings.TrimSpace(requestId) == "" {
 		return nil, errors.New("requestId is empty")
 	}
-	if amount <= 0 {
+	if amount.LessThanOrEqual(decimal.Zero) {
 		return nil, errors.New("amount must be > 0")
 	}
 	now := GetDBTimestamp()
@@ -1370,9 +1374,9 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				return err
 			}
 			usedBefore := sub.AmountUsed
-			if sub.AmountTotal > 0 {
-				remain := sub.AmountTotal - usedBefore
-				if remain < amount {
+			if sub.AmountTotal.GreaterThan(decimal.Zero) {
+				remain := sub.AmountTotal.Sub(usedBefore)
+				if remain.LessThan(amount) {
 					continue
 				}
 			}
@@ -1398,7 +1402,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				}
 				return err
 			}
-			sub.AmountUsed += amount
+			sub.AmountUsed = sub.AmountUsed.Add(amount)
 			if err := tx.Save(&sub).Error; err != nil {
 				return err
 			}
@@ -1409,7 +1413,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 			returnValue.AmountUsedAfter = sub.AmountUsed
 			return nil
 		}
-		return fmt.Errorf("subscription quota insufficient, need=%d", amount)
+		return fmt.Errorf("subscription quota insufficient, need=%s", amount.String())
 	})
 	if err != nil {
 		return nil, err
@@ -1431,11 +1435,11 @@ func RefundSubscriptionPreConsume(requestId string) error {
 		if record.Status == "refunded" {
 			return nil
 		}
-		if record.PreConsumed <= 0 {
+		if record.PreConsumed.LessThanOrEqual(decimal.Zero) {
 			record.Status = "refunded"
 			return tx.Save(&record).Error
 		}
-		if err := PostConsumeUserSubscriptionDelta(record.UserSubscriptionId, -record.PreConsumed); err != nil {
+		if err := PostConsumeUserSubscriptionDelta(record.UserSubscriptionId, record.PreConsumed.Neg()); err != nil {
 			return err
 		}
 		record.Status = "refunded"
@@ -1526,11 +1530,11 @@ func GetSubscriptionPlanInfoByUserSubscriptionId(userSubscriptionId int) (*Subsc
 }
 
 // Update subscription used amount by delta (positive consume more, negative refund).
-func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error {
+func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta decimal.Decimal) error {
 	if userSubscriptionId <= 0 {
 		return errors.New("invalid userSubscriptionId")
 	}
-	if delta == 0 {
+	if delta.IsZero() {
 		return nil
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
@@ -1540,9 +1544,12 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 			First(&sub).Error; err != nil {
 			return err
 		}
-		newUsed := max(sub.AmountUsed+delta, 0)
-		if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-			return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+		newUsed := sub.AmountUsed.Add(delta)
+		if newUsed.IsNegative() {
+			newUsed = decimal.Zero
+		}
+		if sub.AmountTotal.GreaterThan(decimal.Zero) && newUsed.GreaterThan(sub.AmountTotal) {
+			return fmt.Errorf("subscription used exceeds total, used=%s total=%s", newUsed.String(), sub.AmountTotal.String())
 		}
 		sub.AmountUsed = newUsed
 		return tx.Save(&sub).Error
@@ -1555,13 +1562,14 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 // a positive delta that exceeds the remaining allowance fills the subscription
 // to AmountTotal and logs the uncovered part so subsequent requests do not keep
 // passing small pre-consumes on an unexhausted plan.
-func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (applied int64, err error) {
+func SettleUserSubscriptionDelta(userSubscriptionId int, delta decimal.Decimal) (applied decimal.Decimal, err error) {
 	if userSubscriptionId <= 0 {
-		return 0, errors.New("invalid userSubscriptionId")
+		return decimal.Zero, errors.New("invalid userSubscriptionId")
 	}
-	if delta == 0 {
-		return 0, nil
+	if delta.IsZero() {
+		return decimal.Zero, nil
 	}
+	applied = decimal.Zero
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var sub UserSubscription
 		if err := lockForUpdate(tx).
@@ -1570,23 +1578,36 @@ func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (applied i
 			return err
 		}
 		charge := delta
-		if charge > 0 {
-			limit := int64(math.MaxInt64)
-			if sub.AmountTotal > 0 {
+		if charge.GreaterThan(decimal.Zero) {
+			limit := common.MaxMoney
+			if sub.AmountTotal.GreaterThan(decimal.Zero) {
 				limit = sub.AmountTotal
 			}
-			charge = min(charge, max(limit-max(sub.AmountUsed, 0), 0))
+			used := sub.AmountUsed
+			if used.IsNegative() {
+				used = decimal.Zero
+			}
+			remaining := limit.Sub(used)
+			if remaining.IsNegative() {
+				remaining = decimal.Zero
+			}
+			if charge.GreaterThan(remaining) {
+				charge = remaining
+			}
 		}
-		newUsed := max(sub.AmountUsed+charge, 0)
-		applied = newUsed - sub.AmountUsed
+		newUsed := sub.AmountUsed.Add(charge)
+		if newUsed.IsNegative() {
+			newUsed = decimal.Zero
+		}
+		applied = newUsed.Sub(sub.AmountUsed)
 		sub.AmountUsed = newUsed
 		return tx.Save(&sub).Error
 	})
 	if err != nil {
-		return 0, err
+		return decimal.Zero, err
 	}
-	if delta > 0 && applied < delta {
-		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", userSubscriptionId, delta-applied))
+	if delta.GreaterThan(decimal.Zero) && applied.LessThan(delta) {
+		common.SysLog(common.LogText("subscription %d exhausted at settlement, %s money of the final delta uncovered", userSubscriptionId, delta.Sub(applied).String()))
 	}
 	return applied, nil
 }

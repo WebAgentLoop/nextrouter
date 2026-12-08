@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 type Setup struct {
@@ -94,7 +95,7 @@ func PostSetup(c *gin.Context) {
 			Status:      common.UserStatusEnabled,
 			DisplayName: "Root User",
 			AccessToken: nil,
-			Quota:       100000000,
+			Quota:       decimal.NewFromInt(100000000),
 		}
 		err = model.DB.Create(&rootUser).Error
 		if err != nil {

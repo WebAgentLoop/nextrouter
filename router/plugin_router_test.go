@@ -32,6 +32,7 @@ import (
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -938,7 +939,7 @@ func TestProductionPluginNativeQueryTraversesInnerRouter(t *testing.T) {
 func TestNativeRouteCredentialFormsAuthenticateThroughTokenAuth(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, i18n.Init())
-	user := model.User{Username: "native-auth-user", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
+	user := model.User{Username: "native-auth-user", Status: common.UserStatusEnabled, Group: "default", Quota: decimal.NewFromInt(100)}
 	require.NoError(t, model.DB.Create(&user).Error)
 	allowedIPs := "10.9.8.0/24"
 	require.NoError(t, model.DB.Create(&model.Token{UserId: user.Id, Key: "nativeauthkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}).Error)

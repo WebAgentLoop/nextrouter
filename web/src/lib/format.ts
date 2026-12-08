@@ -20,9 +20,7 @@ import dayjs from '@/lib/dayjs'
 
 import {
   formatCurrencyFromUSD,
-  formatQuotaWithCurrency,
-  getCurrencyDisplay,
-  getCurrencyFractionDigits,
+  formatMoneyDirect,
 } from './currency'
 
 // ============================================================================
@@ -79,86 +77,63 @@ export function formatCurrencyUSD(value: number | null | undefined): string {
 }
 
 // ============================================================================
-// Quota Formatting (500,000 units = $1)
+// Quota / Money Formatting (Phase 4b: base money direct, no bridge)
 // ============================================================================
 
 /**
- * Format quota into the configured display amount.
- * Quota is stored in units where `quotaPerUnit` equals 1 USD.
+ * Format a balance/money pair into base-currency display.
+ * Quotas are base money (`decimal(24,8)`); prefers `money`, else `quota`.
  */
-export function formatQuota(quota: number): string {
-  return formatQuotaWithCurrency(quota, {
-    digitsLarge: 2,
-    digitsSmall: 4,
-    abbreviate: true,
-  })
+export function formatQuota(quota: number, money?: number | null): string {
+  if (typeof money === 'number' && Number.isFinite(money)) {
+    return formatMoneyDirect(money)
+  }
+  if (!Number.isFinite(quota)) return '-'
+  return formatMoneyDirect(quota)
 }
 
 /**
- * Parse quota from the current display input back to quota units.
+ * Parse a base-money input back to legacy quota units (compat writes).
+ * New ledger settles in money; this bridge remains until Phase 4b migrates
+ * the quota column: `quota = money * QuotaPerUnit / BillingRate`.
+ */
+/**
+ * Parse a base-money input back to ledger money (identity, no bridge).
+ * Ledger settles in base money; inputs are already money.
  */
 export function parseQuotaFromDollars(amount: number): number {
   if (!Number.isFinite(amount)) return 0
-
-  const { config, meta } = getCurrencyDisplay()
-
-  // Tokens-only or raw quota mode
-  if (meta.kind === 'tokens') {
-    return Math.round(amount)
-  }
-
-  const exchangeRate =
-    meta.kind === 'currency' || meta.kind === 'custom' ? meta.exchangeRate : 1
-
-  const usdAmount = exchangeRate > 0 ? amount / exchangeRate : amount
-
-  return Math.round(usdAmount * config.quotaPerUnit)
+  return amount
 }
 
 /**
- * Convert quota units to the configured display amount.
- * Reverse of parseQuotaFromDollars.
+ * Convert ledger money to the display amount (identity).
+ * Reverse of parseQuotaFromDollars. `units` are base money.
  */
-export function quotaUnitsToDollars(units: number): number {
-  const { config, meta } = getCurrencyDisplay()
-  return quotaUnitsToDisplayAmount(units, config.quotaPerUnit, meta)
-}
-
-function quotaUnitsToDisplayAmount(
+export function quotaUnitsToDollars(
   units: number,
-  quotaPerUnit: number,
-  meta: ReturnType<typeof getCurrencyDisplay>['meta']
+  money?: number | null
 ): number {
-  if (meta.kind === 'tokens') {
-    return units
-  }
-
-  return (units / quotaPerUnit) * meta.exchangeRate
+  if (typeof money === 'number' && Number.isFinite(money)) return money
+  if (!Number.isFinite(units)) return 0
+  return units
 }
 
 /**
- * Convert quota units to a plain number suitable for an editable input.
- * Uses the same precision as quota list formatting without symbols or suffixes.
+ * Convert quota/money to a plain number suitable for an editable input.
+ * Phase 4b precision is always 2 decimals (step 0.01).
  */
-export function quotaUnitsToEditableAmount(units: number): number {
-  const { config, meta } = getCurrencyDisplay()
-  const amount = quotaUnitsToDisplayAmount(units, config.quotaPerUnit, meta)
-
-  if (meta.kind === 'tokens') {
-    return Math.round(amount)
-  }
-
-  return Number(amount.toFixed(getCurrencyFractionDigits(amount)))
+export function quotaUnitsToEditableAmount(
+  units: number,
+  money?: number | null
+): number {
+  const amount = quotaUnitsToDollars(units, money)
+  return Number(amount.toFixed(2))
 }
 
-/** Return the input step matching the configured editable quota precision. */
+/** Input step for the money editable field (always 0.01 in Phase 4b). */
 export function getEditableQuotaStep(): number {
-  const { meta } = getCurrencyDisplay()
-  if (meta.kind === 'tokens') {
-    return 1
-  }
-
-  return 10 ** -getCurrencyFractionDigits(0)
+  return 0.01
 }
 
 // ============================================================================
@@ -247,15 +222,15 @@ export function formatTimeStr(date: Date): string {
 }
 
 /**
- * Format quota for usage logs with higher precision
- * Uses 6 decimal places to show very small costs accurately
+ * Format quota/money for usage logs with ledger precision.
+ * Prefers `money` when the log carries it; otherwise `quota` is money.
  */
-export function formatLogQuota(quota: number): string {
-  return formatQuotaWithCurrency(quota, {
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
-  })
+export function formatLogQuota(quota: number, money?: number | null): string {
+  if (typeof money === 'number' && Number.isFinite(money)) {
+    return formatMoneyDirect(money)
+  }
+  if (!Number.isFinite(quota)) return '-'
+  return formatMoneyDirect(quota)
 }
 
 /**

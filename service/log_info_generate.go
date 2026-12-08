@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/base64"
+	"math"
 	"slices"
 	"strings"
 
@@ -16,33 +17,32 @@ import (
 	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
-// attachQuotaSaturationToOther nests a quota saturation marker under
-// other.admin_info.quota_saturation. Nesting under admin_info makes it
-// admin-only for free, since model.formatUserLogs strips the whole admin_info
-// object for non-admin viewers. Creates admin_info if absent. No-op when the
-// clamp is nil (the common case: no saturation happened).
-func attachQuotaSaturationToOther(other *model.LogOther, clamp *common.QuotaClamp) {
+// attachMoneySaturationToOther nests a money saturation marker under
+// other.admin_info.money_saturation. Admin-only for free, created on demand,
+// no-op when the clamp is nil.
+func attachMoneySaturationToOther(other *model.LogOther, clamp *common.MoneyClamp) {
 	if clamp == nil || other == nil {
 		return
 	}
-	other.SetAdmin("quota_saturation", clamp.AuditMap())
+	other.SetAdmin("money_saturation", clamp.AuditMap())
 }
 
-// attachQuotaSaturation records the request's quota clamp (if any) onto the
+// attachMoneySaturation records the request's money clamp (if any) onto the
 // consume log's other.admin_info and emits a request-correlated backend audit
 // line. Called right before RecordConsumeLog on the text/audio/wss paths.
-func attachQuotaSaturation(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
+func attachMoneySaturation(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
 	if relayInfo == nil {
 		return
 	}
-	clamp := relayInfo.QuotaClamp
+	clamp := relayInfo.MoneyClamp
 	if clamp == nil {
 		return
 	}
-	attachQuotaSaturationToOther(other, clamp)
-	logger.LogWarn(ctx, common.LogText("quota saturation on consume log: op=%s kind=%s original=%g clamped=%d user=%d model=%s",
+	attachMoneySaturationToOther(other, clamp)
+	logger.LogWarn(ctx, common.LogText("money saturation on consume log: op=%s kind=%s original=%s clamped=%s user=%d model=%s",
 		clamp.Op, clamp.Kind, clamp.Original, clamp.Clamped, relayInfo.UserId, relayInfo.GetBillingModelName()))
 }
 
@@ -212,12 +212,12 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 		if relayInfo.SubscriptionId != 0 {
 			other.SetPublic("subscription_id", relayInfo.SubscriptionId)
 		}
-		if relayInfo.SubscriptionPreConsumed > 0 {
-			other.SetPublic("subscription_pre_consumed", relayInfo.SubscriptionPreConsumed)
+		if relayInfo.SubscriptionPreConsumed.GreaterThan(decimal.Zero) {
+			other.SetPublic("subscription_pre_consumed", relayInfo.SubscriptionPreConsumed.String())
 		}
 		// post_delta: settlement delta applied after actual usage is known (can be negative for refund)
-		if relayInfo.SubscriptionPostDelta != 0 {
-			other.SetPublic("subscription_post_delta", relayInfo.SubscriptionPostDelta)
+		if !relayInfo.SubscriptionPostDelta.IsZero() {
+			other.SetPublic("subscription_post_delta", relayInfo.SubscriptionPostDelta.String())
 		}
 		if relayInfo.SubscriptionPlanId != 0 {
 			other.SetPublic("subscription_plan_id", relayInfo.SubscriptionPlanId)
@@ -225,23 +225,26 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 		if relayInfo.SubscriptionPlanTitle != "" {
 			other.SetPublic("subscription_plan_title", relayInfo.SubscriptionPlanTitle)
 		}
-		// Compute "this request" subscription consumed + remaining
-		consumed := relayInfo.SubscriptionPreConsumed + relayInfo.SubscriptionPostDelta
-		usedFinal := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
-		if consumed < 0 {
-			consumed = 0
+		// Compute "this request" subscription consumed + remaining (base money)
+		consumed := relayInfo.SubscriptionPreConsumed.Add(relayInfo.SubscriptionPostDelta)
+		usedFinal := relayInfo.SubscriptionAmountUsedAfterPreConsume.Add(relayInfo.SubscriptionPostDelta)
+		if consumed.IsNegative() {
+			consumed = decimal.Zero
 		}
-		if usedFinal < 0 {
-			usedFinal = 0
+		if usedFinal.IsNegative() {
+			usedFinal = decimal.Zero
 		}
-		if relayInfo.SubscriptionAmountTotal > 0 {
-			remain := max(relayInfo.SubscriptionAmountTotal-usedFinal, 0)
-			other.SetPublic("subscription_total", relayInfo.SubscriptionAmountTotal)
-			other.SetPublic("subscription_used", usedFinal)
-			other.SetPublic("subscription_remain", remain)
+		if relayInfo.SubscriptionAmountTotal.GreaterThan(decimal.Zero) {
+			remain := relayInfo.SubscriptionAmountTotal.Sub(usedFinal)
+			if remain.IsNegative() {
+				remain = decimal.Zero
+			}
+			other.SetPublic("subscription_total", relayInfo.SubscriptionAmountTotal.String())
+			other.SetPublic("subscription_used", usedFinal.String())
+			other.SetPublic("subscription_remain", remain.String())
 		}
-		if consumed > 0 {
-			other.SetPublic("subscription_consumed", consumed)
+		if consumed.GreaterThan(decimal.Zero) {
+			other.SetPublic("subscription_consumed", consumed.String())
 		}
 		// Wallet quota is not deducted when billed from subscription.
 		other.SetPublic("wallet_quota_deducted", 0)
@@ -389,5 +392,21 @@ func InjectTieredBillingInfo(other *model.LogOther, relayInfo *relaycommon.Relay
 		if snap.EstimatedFixedPrice != nil {
 			other.SetPublic("fixed_price", *snap.EstimatedFixedPrice)
 		}
+	}
+	// Phase 2 dual-track money detail (parallel to quota; existing ratio
+	// detail above is preserved). money is the after-group base-currency
+	// amount the settlement quota is bridged from.
+	rate := snap.BillingRate
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
+		rate = 1
+	}
+	other.SetPublic("billing_rate", rate)
+	other.SetPublic("group_ratio", snap.GroupRatio)
+	money := snap.EstimatedMoneyAfterGroup
+	if result != nil && !result.ActualMoneyAfterGroup.IsZero() {
+		money = result.ActualMoneyAfterGroup
+	}
+	if !money.IsZero() {
+		other.SetPublic("money", money.InexactFloat64())
 	}
 }

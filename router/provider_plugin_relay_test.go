@@ -34,6 +34,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
+	"github.com/shopspring/decimal"
 
 	"github.com/MoeForge/moego/regexp"
 	"github.com/bytedance/gopkg/util/gopool"
@@ -142,9 +143,9 @@ func newRelayHarness(t *testing.T) *relayHarness {
 		common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout = previousMemory, previousLog, previousBatch, previousTimeout
 	})
 	service.InitHttpClient()
-	user := model.User{Username: "provider-relay", Status: common.UserStatusEnabled, Group: "default", Quota: 100_000_000}
+	user := model.User{Username: "provider-relay", Status: common.UserStatusEnabled, Group: "default", Quota: decimal.NewFromInt(100_000_000)}
 	require.NoError(t, model.DB.Create(&user).Error)
-	token := model.Token{UserId: user.Id, Key: relayTestToken, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100_000_000, Group: "default"}
+	token := model.Token{UserId: user.Id, Key: relayTestToken, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: decimal.NewFromInt(100_000_000), Group: "default"}
 	require.NoError(t, model.DB.Create(&token).Error)
 	engine := gin.New()
 	SetRelayRouter(engine)
@@ -185,7 +186,7 @@ type relayOutcome struct {
 	status int
 	header http.Header
 	body   string
-	quota  int
+	quota  decimal.Decimal
 	log    model.Log
 }
 
@@ -216,7 +217,7 @@ func (h *relayHarness) send(t *testing.T, path, contentType, body string) relayO
 	outcome := relayOutcome{status: response.StatusCode, header: response.Header, body: string(received)}
 	var after model.Token
 	require.NoError(t, model.DB.First(&after, h.tokenID).Error)
-	outcome.quota = before.RemainQuota - after.RemainQuota
+	outcome.quota = before.RemainQuota.Sub(after.RemainQuota)
 	_ = model.LOG_DB.Where("id > ? AND type = ?", lastLog, model.LogTypeConsume).Order("id DESC").First(&outcome.log).Error
 	return outcome
 }
@@ -325,10 +326,10 @@ func TestRelayOnlyPluginMatchesAdvancedCustomChannel(t *testing.T) {
 			assert.Equal(t, wantRequest, gotRequest)
 			assert.Equal(t, normalizedReply(want.body), normalizedReply(got.body))
 			assert.Equal(t, want.header.Get("Content-Type"), got.header.Get("Content-Type"))
-			assert.Positive(t, want.quota)
-			assert.Equal(t, want.quota, got.quota)
-			assert.Positive(t, want.log.Quota)
-			assert.Equal(t, want.log.Quota, got.log.Quota)
+			assert.True(t, want.quota.IsPositive(), "quota = %s", want.quota)
+			assert.True(t, want.quota.Equal(got.quota), "want %s got %s", want.quota, got.quota)
+			assert.True(t, want.log.Quota.IsPositive(), "quota = %s", want.log.Quota)
+			assert.True(t, want.log.Quota.Equal(got.log.Quota), "want %s got %s", want.log.Quota, got.log.Quota)
 			assert.Equal(t, want.log.PromptTokens, got.log.PromptTokens)
 			assert.Equal(t, want.log.CompletionTokens, got.log.CompletionTokens)
 		})
@@ -490,7 +491,7 @@ func TestRejectedCredentialRefreshesAndResendsOnce(t *testing.T) {
 			assert.Equal(t, "Bearer new-access", resent.Header.Get("Authorization"))
 			assert.NotContains(t, resent.URL, "account=acct-1", "the refreshed wrapper replaced the query too")
 			assert.Equal(t, sent[0].Body, resent.Body, "the resend carries the same body")
-			assert.Positive(t, outcome.quota)
+			assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 			stored, err := model.GetChannelById(channel.Id, true)
 			require.NoError(t, err)
 			assert.Contains(t, stored.Key, "new-refresh")
@@ -519,7 +520,7 @@ func TestSecondRejectionTakesTheUsualErrorPath(t *testing.T) {
 	requests := harness.upstream.captured()
 	assert.Len(t, requestsTo(requests, "/oauth/token"), 1)
 	assert.Len(t, requests, 3, "one send, one refresh, one resend")
-	assert.Zero(t, outcome.quota, "a failed request is refunded")
+	assert.True(t, outcome.quota.IsZero(), "a failed request is refunded", "quota = %s", outcome.quota)
 }
 
 func TestRejectionWithoutRefreshIsAnOrdinaryError(t *testing.T) {
@@ -585,7 +586,7 @@ func TestFailedRefreshBeforeTheRequest(t *testing.T) {
 
 		assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 		assert.Len(t, harness.upstream.captured(), 1, "only the refresh was sent")
-		assert.Zero(t, outcome.quota)
+		assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 		assert.NotContains(t, outcome.body, "old-refresh")
 		assert.NotContains(t, outcome.body, "refresh failed with", "the plugin's message stays in the gateway")
 	})
@@ -614,7 +615,7 @@ func TestNeedsLoginCredentialFailsWithoutReachingTheUpstream(t *testing.T) {
 			assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 			assert.Empty(t, harness.upstream.captured())
 			assert.NotContains(t, outcome.body, "old-refresh")
-			assert.Zero(t, outcome.quota)
+			assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 			stored, err := model.GetChannelById(channel.Id, true)
 			require.NoError(t, err)
 			assert.Equal(t, common.ChannelStatusAutoDisabled, stored.Status)
@@ -702,7 +703,7 @@ export function prepareRequest(ctx, req) {
 			assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest)
 			assert.Contains(t, outcome.body, tc.message)
 			assert.Empty(t, requests, "a failed prepareRequest applies nothing and sends nothing")
-			assert.Zero(t, outcome.quota)
+			assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 		})
 	}
 }
@@ -727,7 +728,7 @@ func TestPrepareRequestOverTheBodyLimit(t *testing.T) {
 
 			assert.Equal(t, http.StatusRequestEntityTooLarge, outcome.status, outcome.body)
 			assert.Empty(t, harness.upstream.captured())
-			assert.Zero(t, outcome.quota)
+			assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 		})
 	}
 }
@@ -859,8 +860,8 @@ func TestPluginConverter(t *testing.T) {
 			assert.Equal(t, "Bearer sk-static", requests[0].Header.Get("Authorization"))
 			assert.EqualValues(t, 1000, outcome.log.PromptTokens, "usage comes from the converted reply")
 			assert.EqualValues(t, 2000, outcome.log.CompletionTokens)
-			assert.Positive(t, outcome.log.Quota)
-			assert.Equal(t, outcome.log.Quota, outcome.quota)
+			assert.True(t, outcome.log.Quota.IsPositive(), "quota = %s", outcome.log.Quota)
+			assert.True(t, outcome.log.Quota.Equal(outcome.quota), "log %s quota %s", outcome.log.Quota, outcome.quota)
 			if tc.stream {
 				assert.True(t, strings.HasPrefix(outcome.header.Get("Content-Type"), "text/event-stream"))
 				assert.Contains(t, outcome.body, `"content":"one"`)
@@ -947,7 +948,7 @@ func TestPluginConverterLeavesErrorsToTheHost(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
 	assert.Contains(t, outcome.body, "bad prompt")
-	assert.Zero(t, outcome.quota)
+	assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 }
 
 // A chained route converts the client request with its registered converter
@@ -1023,7 +1024,7 @@ export function convertStreamEvent() { throw new Error("a native response skips 
 			assert.Equal(t, "/vendor/"+relayTestModel+map[bool]string{false: ":invoke", true: ":stream"}[stream], gotRequest.URL)
 			assert.Equal(t, normalizedReply(want.body), normalizedReply(got.body))
 			assert.Contains(t, got.body, `"content":"hi"`)
-			assert.Positive(t, want.quota)
+			assert.True(t, want.quota.IsPositive(), "quota = %s", want.quota)
 			assertBilledAlike(t, want, got)
 		})
 	}
@@ -1037,7 +1038,7 @@ export function convertStreamEvent() { throw new Error("a native response skips 
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 	assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
 	assert.Contains(t, outcome.body, "vendor said slow down")
-	assert.Zero(t, outcome.quota)
+	assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 }
 
 func TestConverterFailureIsRefunded(t *testing.T) {
@@ -1052,7 +1053,7 @@ func TestConverterFailureIsRefunded(t *testing.T) {
 
 	assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 	assert.Empty(t, harness.upstream.captured())
-	assert.Zero(t, outcome.quota)
+	assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 }
 
 func TestConcurrentRejectionsRefreshOnce(t *testing.T) {
@@ -1147,7 +1148,7 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 			assert.Contains(t, outcome.body, "too many requests")
 			assert.Contains(t, outcome.body, protocol.format, "the error comes in the client's protocol")
 			assert.Len(t, harness.upstream.captured(), 1)
-			assert.Zero(t, outcome.quota, "an error reply is refunded")
+			assert.True(t, outcome.quota.IsZero(), "an error reply is refunded", "quota = %s", outcome.quota)
 		})
 	}
 	t.Run("a vendor error body on a 400", func(t *testing.T) {
@@ -1161,7 +1162,7 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
 		assert.Contains(t, outcome.body, "prompt too long")
 		assert.Contains(t, outcome.body, `"code":"1214"`)
-		assert.Zero(t, outcome.quota)
+		assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 	})
 	for name, tc := range map[string]struct {
 		status, sends int
@@ -1183,7 +1184,7 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 
 			assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 			assert.Len(t, harness.upstream.captured(), tc.sends)
-			assert.Zero(t, outcome.quota)
+			assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 		})
 	}
 }
@@ -1206,7 +1207,7 @@ func TestPluginStreamErrors(t *testing.T) {
 		assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
 		assert.False(t, strings.HasPrefix(outcome.header.Get("Content-Type"), "text/event-stream"))
 		assert.Contains(t, outcome.body, "busy")
-		assert.Zero(t, outcome.quota)
+		assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 	})
 
 	t.Run("a stream silent for the streaming timeout before its first output fails", func(t *testing.T) {
@@ -1225,7 +1226,7 @@ func TestPluginStreamErrors(t *testing.T) {
 
 		assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 		assert.False(t, strings.HasPrefix(outcome.header.Get("Content-Type"), "text/event-stream"))
-		assert.Zero(t, outcome.quota)
+		assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 	})
 
 	// output is the client body of the vendor events "one" and "two".
@@ -1261,7 +1262,7 @@ func TestPluginStreamErrors(t *testing.T) {
 		require.Equal(t, http.StatusOK, outcome.status, outcome.body)
 		assert.Equal(t, output, outcome.body)
 		assert.EqualValues(t, 2000, outcome.log.CompletionTokens)
-		assert.Positive(t, outcome.quota)
+		assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 	})
 
 	t.Run("dropped events keep the stream alive past the streaming timeout", func(t *testing.T) {
@@ -1273,7 +1274,7 @@ func TestPluginStreamErrors(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, outcome.status, outcome.body)
 		assert.Equal(t, output, outcome.body)
-		assert.Positive(t, outcome.quota)
+		assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 	})
 
 	t.Run("dropped events after the first output keep the stream alive past the streaming timeout", func(t *testing.T) {
@@ -1315,8 +1316,8 @@ func TestPluginStreamErrors(t *testing.T) {
 		assert.Equal(t, strings.Repeat(": PING\n\n", strings.Count(pings, ": PING\n\n")), pings, "only pings come before the first event")
 		assert.Equal(t, output, strings.ReplaceAll("data: "+rest, ": PING\n\n", ""))
 		assert.EqualValues(t, 2000, outcome.log.CompletionTokens)
-		assert.Positive(t, outcome.quota)
-		assert.Equal(t, outcome.log.Quota, outcome.quota)
+		assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
+		assert.True(t, outcome.log.Quota.Equal(outcome.quota), "log %s quota %s", outcome.log.Quota, outcome.quota)
 	})
 
 	t.Run("an error after output ends the stream as a read error does", func(t *testing.T) {
@@ -1341,7 +1342,7 @@ func TestPluginStreamErrors(t *testing.T) {
 		assert.NotContains(t, pluginError.body, "busy")
 		assert.Equal(t, readError.status, pluginError.status)
 		assert.Equal(t, readError.body, pluginError.body)
-		assert.Equal(t, readError.quota, pluginError.quota)
+		assert.True(t, readError.quota.Sub(pluginError.quota).Abs().LessThanOrEqual(decimal.RequireFromString("0.00000001")), "want %s got %s", readError.quota, pluginError.quota)
 		assert.Equal(t, readError.log.CompletionTokens, pluginError.log.CompletionTokens)
 	})
 }
@@ -1388,7 +1389,7 @@ func TestPluginErrorRejectsTheCredential(t *testing.T) {
 			assert.Equal(t, "Bearer old-access", requests[0].Header.Get("Authorization"))
 			assert.Equal(t, "Bearer new-access", requests[2].Header.Get("Authorization"))
 			assert.Equal(t, requests[0].Body, requests[2].Body, "the resend carries the same converted body")
-			assert.Positive(t, outcome.quota)
+			assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 			stored, err := model.GetChannelById(channel.Id, true)
 			require.NoError(t, err)
 			assert.Contains(t, stored.Key, "new-refresh")
@@ -1444,7 +1445,7 @@ export function signRequest(ctx, req) {
 			assert.Equal(t, harness.upstream.URL+wantSigned, requests[0].Header.Get("X-Signed-Url"), "signRequest sees the final URL with the credential query")
 			assert.Equal(t, wantSigned+"&sig=1", requests[0].URL)
 			assert.Equal(t, "Bearer old-access", requests[0].Header.Get("Authorization"))
-			assert.Positive(t, outcome.quota)
+			assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 		})
 	}
 	// Subtest names stay plain: the test database is named after them.
@@ -1467,7 +1468,7 @@ export function signRequest(ctx, req) {
 			assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 			assert.Contains(t, outcome.body, "path must start with a single /")
 			assert.Empty(t, harness.upstream.captured())
-			assert.Zero(t, outcome.quota)
+			assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 		})
 	}
 }
@@ -1492,11 +1493,13 @@ func (h *relayHarness) pluginAndAdvancedCustom(t *testing.T, key, hooks string, 
 }
 
 // assertBilledAlike checks that a plugin channel billed a request as the
-// Advanced Custom channel did.
+// Advanced Custom channel did (money-only, 1 minor-unit tolerance for
+// binary-float path differences that quota truncation once hid).
 func assertBilledAlike(t *testing.T, want, got relayOutcome) {
 	t.Helper()
-	assert.Equal(t, want.quota, got.quota)
-	assert.Equal(t, want.log.Quota, got.log.Quota)
+	tolerance := decimal.RequireFromString("0.00000001")
+	assert.True(t, want.quota.Sub(got.quota).Abs().LessThanOrEqual(tolerance), "want %s got %s", want.quota, got.quota)
+	assert.True(t, want.log.Quota.Sub(got.log.Quota).Abs().LessThanOrEqual(tolerance), "want %s got %s", want.log.Quota, got.log.Quota)
 	assert.Equal(t, want.log.PromptTokens, got.log.PromptTokens)
 	assert.Equal(t, want.log.CompletionTokens, got.log.CompletionTokens)
 }
@@ -1624,7 +1627,7 @@ func TestPluginConverterEndpointsBillLikeAdvancedCustom(t *testing.T) {
 			assert.Equal(t, normalizedReply(want.body), normalizedReply(got.body))
 			assert.Equal(t, want.header.Get("Content-Type"), got.header.Get("Content-Type"))
 			if !tc.unbilled {
-				assert.Positive(t, want.quota)
+				assert.True(t, want.quota.IsPositive(), "quota = %s", want.quota)
 			}
 			assertBilledAlike(t, want, got)
 		})
@@ -1686,7 +1689,7 @@ func TestPluginConverterBinaryReplies(t *testing.T) {
 			require.Len(t, requests, 1)
 			assert.JSONEq(t, `{"text":"hello there","model":"`+relayTestModel+`"}`, requests[0].Body)
 			assert.Equal(t, audio, []byte(want.body))
-			assert.Positive(t, got.quota)
+			assert.True(t, got.quota.IsPositive(), "quota = %s", got.quota)
 			assertBilledAlike(t, want, got)
 		})
 	}
@@ -1783,7 +1786,7 @@ func TestPluginConverterMultipartRequests(t *testing.T) {
 		want[format] = harness.send(t, "/v1/audio/transcriptions", contentType, body)
 		require.Equal(t, http.StatusOK, want[format].status, want[format].body)
 	}
-	assert.Positive(t, want["json"].quota, "settled on the usage of the reply")
+	assert.True(t, want["json"].quota.IsPositive(), "settled on the usage of the reply: %s", want["json"].quota)
 	harness.install(t, provider)
 
 	for name, tc := range map[string]struct {
@@ -1873,7 +1876,7 @@ func TestPluginConverterMultipartRequests(t *testing.T) {
 		assert.Equal(t, `{"prompt":"a hat","model":"`+relayTestModel+`","images":["data:image/png;base64,`+
 			base64.StdEncoding.EncodeToString(images[0].content)+`","`+base64.StdEncoding.EncodeToString(images[1].content)+`"]}`, requests[0].Body)
 		assert.Equal(t, normalizedReply(want.body), normalizedReply(got.body))
-		assert.Positive(t, got.quota)
+		assert.True(t, got.quota.IsPositive(), "quota = %s", got.quota)
 		assertBilledAlike(t, want, got)
 	})
 }
@@ -1904,7 +1907,7 @@ func TestPluginConverterRequestFailures(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(outcome.body), &reply))
 			assert.Contains(t, reply.Error.Message, message)
 			assert.Empty(t, harness.upstream.captured())
-			assert.Zero(t, outcome.quota)
+			assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 		})
 	}
 	t.Run("a marker on a JSON request", func(t *testing.T) {
@@ -1915,7 +1918,7 @@ func TestPluginConverterRequestFailures(t *testing.T) {
 		assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
 		assert.Contains(t, outcome.body, "$file markers need a multipart client request")
 		assert.Empty(t, harness.upstream.captured())
-		assert.Zero(t, outcome.quota)
+		assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 	})
 }
 
@@ -2040,7 +2043,7 @@ export function outbound(ctx, req) {
 	assert.Contains(t, outcome.body, "Not for this channel (code: blocked.upstream)")
 	assert.Contains(t, outcome.body, "request_rejected")
 	assert.Empty(t, harness.upstream.captured())
-	assert.Zero(t, outcome.quota)
+	assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 	var errorLog model.Log
 	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeError).Order("id DESC").First(&errorLog).Error)
 	assert.JSONEq(t, `{"plugin":"rp-relay","name":{"en":"Redact"},"stage":"outbound","rejected":{"code":"blocked.upstream"}}`,
@@ -2183,7 +2186,7 @@ export function reply(ctx, res) {
 	require.Equal(t, http.StatusOK, plain.status, plain.body)
 	assert.Equal(t, "mail *** now", gjson.Get(plain.body, "choices.0.message.content").Str)
 	assert.Equal(t, strconv.Itoa(len(plain.body)), plain.header.Get("Content-Length"))
-	assert.Positive(t, plain.quota)
+	assert.True(t, plain.quota.IsPositive(), "quota = %s", plain.quota)
 	assert.JSONEq(t, `[{"plugin":"rp-reply-relay","name":{"en":"Reply"},"stage":"reply","masked":1,"findings":[{"category":"email","count":1}]}]`,
 		gjson.Get(plain.log.Other, "request_plugins").Raw)
 	assert.Equal(t, "continue", gjson.Get(plain.log.Other, `admin_info.request_plugins.#(stage=="reply").action`).Str)
@@ -2194,7 +2197,7 @@ export function reply(ctx, res) {
 	untouched := harness.post(t, "/v1/chat/completions", relayTestBody)
 	assert.Equal(t, "mail a.b@example.com now", gjson.Get(untouched.body, "choices.0.message.content").Str)
 	assert.False(t, gjson.Get(untouched.log.Other, "request_plugins").Exists())
-	assert.Equal(t, plain.quota, untouched.quota)
+	assert.True(t, plain.quota.Equal(untouched.quota), "want %s got %s", plain.quota, untouched.quota)
 	setInstances(`["` + relayTestModel + `"]`)
 
 	// Stream: an address split across chunks is still masked.
@@ -2205,7 +2208,7 @@ export function reply(ctx, res) {
 	assert.Equal(t, "Write to *** today, and that is the whole message.", streamText(streamed.body))
 	assert.NotContains(t, streamed.body, "example.com")
 	assert.Contains(t, streamed.body, "data: [DONE]")
-	assert.Positive(t, streamed.quota)
+	assert.True(t, streamed.quota.IsPositive(), "quota = %s", streamed.quota)
 	assert.Equal(t, int64(1), gjson.Get(streamed.log.Other, `request_plugins.#(stage=="reply").masked`).Int())
 
 	// A stop in a stream: an error event, the end of the stream, the
@@ -2238,7 +2241,7 @@ export function reply(ctx, res) {
 	assert.True(t, strings.HasSuffix(stopped.body, "data: [DONE]\n\n"), stopped.body)
 	assert.NotContains(t, stopped.body, "forbidden")
 	assert.Eventually(t, canceled.Load, time.Second, 10*time.Millisecond, "the upstream request was canceled")
-	assert.Positive(t, stopped.quota)
+	assert.True(t, stopped.quota.IsPositive(), "quota = %s", stopped.quota)
 	assert.Equal(t, "reply.blocked", gjson.Get(stopped.log.Other, `request_plugins.#(stage=="reply").rejected.code`).Str)
 	assert.Equal(t, "stop", gjson.Get(stopped.log.Other, `admin_info.request_plugins.#(stage=="reply").action`).Str)
 
@@ -2248,7 +2251,7 @@ export function reply(ctx, res) {
 	assert.Equal(t, http.StatusBadRequest, rejected.status)
 	assert.Equal(t, "response_rejected", gjson.Get(rejected.body, "error.code").Str)
 	assert.NotContains(t, rejected.body, "forbidden answer")
-	assert.Equal(t, plain.quota, rejected.quota)
+	assert.True(t, plain.quota.Equal(rejected.quota), "want %s got %s", plain.quota, rejected.quota)
 	assert.Equal(t, "reply.blocked", gjson.Get(rejected.log.Other, `request_plugins.#(stage=="reply").rejected.code`).Str)
 }
 
@@ -2282,7 +2285,7 @@ export function ingress(ctx, req) {
 	assert.Equal(t, "request_rejected", gjson.Get(outcome.body, "type").Str)
 	assert.Contains(t, gjson.Get(outcome.body, "description").Str, "No mj_proxy (code: blocked.mj)")
 	assert.Empty(t, harness.upstream.captured())
-	assert.Zero(t, outcome.quota)
+	assert.True(t, outcome.quota.IsZero(), "quota = %s", outcome.quota)
 	var errorLog model.Log
 	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeError).Order("id DESC").First(&errorLog).Error)
 	assert.Equal(t, "mj_imagine", errorLog.ModelName)
@@ -2296,7 +2299,7 @@ export function ingress(ctx, req) {
 	require.Len(t, requests, 1)
 	assert.Equal(t, "/mj/submit/imagine", requests[0].URL)
 	assert.Equal(t, "mail [email] a cat", gjson.Get(requests[0].Body, "prompt").Str)
-	assert.Positive(t, outcome.quota)
+	assert.True(t, outcome.quota.IsPositive(), "quota = %s", outcome.quota)
 	assert.JSONEq(t, `[{"plugin":"rp-mj","name":{"en":"Redact"},"stage":"ingress","changes":[{"op":"replace","path":"prompt","value":"mail [email] a cat"}]}]`,
 		gjson.Get(outcome.log.Other, "request_plugins").Raw)
 	var task model.Midjourney

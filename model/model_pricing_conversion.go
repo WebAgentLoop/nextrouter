@@ -34,14 +34,19 @@ type ModelPricingDescription struct {
 	BillingDetails LegacyBillingDetails `json:"billing_details"`
 }
 
+// legacyQuotaPerUnit is the historical quota-units-per-USD scale retained only
+// for the historical migration one-time conversion of legacy ModelRatio pricing
+// to USD expressions. New code must use base money directly.
+const legacyQuotaPerUnit = 500000.0
+
 func legacyInputPricePerMillion(ratio float64) (decimal.Decimal, error) {
-	if common.QuotaPerUnit <= 0 || math.IsInf(common.QuotaPerUnit, 0) || math.IsNaN(common.QuotaPerUnit) {
+	if legacyQuotaPerUnit <= 0 || math.IsInf(legacyQuotaPerUnit, 0) || math.IsNaN(legacyQuotaPerUnit) {
 		return decimal.Zero, errors.New("invalid quota unit")
 	}
 	if ratio < 0 || math.IsInf(ratio, 0) || math.IsNaN(ratio) {
 		return decimal.Zero, errors.New("input ratio must be finite and non-negative")
 	}
-	return decimal.NewFromFloat(ratio).Mul(decimal.NewFromInt(1_000_000)).Div(decimal.NewFromFloat(common.QuotaPerUnit)), nil
+	return decimal.NewFromFloat(ratio).Mul(decimal.NewFromInt(1_000_000)).Div(decimal.NewFromFloat(legacyQuotaPerUnit)), nil
 }
 
 type LegacyPricingRule struct {

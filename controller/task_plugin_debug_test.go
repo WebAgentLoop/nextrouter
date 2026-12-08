@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,7 +52,7 @@ func TestTaskPluginSubmitDiagnosticsArePluginOnlyAndDoNotLogPayloads(t *testing.
 		TaskData:       []byte("private-task-data-canary"),
 		ClientResponse: map[string]any{"secret": "private-client-response-canary"},
 		Platform:       constant.TaskPlatform("debug-plugin"),
-		Quota:          12,
+		Money:          decimal.NewFromInt(12),
 	})
 	task := &model.Task{
 		TaskID:   "public-task-id",
@@ -64,7 +65,7 @@ func TestTaskPluginSubmitDiagnosticsArePluginOnlyAndDoNotLogPayloads(t *testing.
 	}
 	diagnostics.insertStart(task)
 	diagnostics.durable(task)
-	diagnostics.complete(task, 12)
+	diagnostics.complete(task, decimal.NewFromInt(12))
 
 	logOutput := output.String()
 	require.Contains(t, logOutput, "plugin-submit-request")

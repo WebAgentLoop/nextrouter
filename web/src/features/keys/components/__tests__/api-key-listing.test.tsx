@@ -217,11 +217,11 @@ it('keeps small custom-currency amounts exact and shows full values in the detai
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
-      quotaDisplayType: 'CUSTOM',
-      customCurrencySymbol: '🐱',
+      baseCurrencySymbol: '🐱',
+      billingRate: 1,
     },
   })
-  renderQuota({ ...key, remain_quota: 1900, used_quota: 1100 })
+  renderQuota({ ...key, remain_quota: 0.0038, used_quota: 0.0022 })
   expect(
     screen.getByRole('columnheader', { name: 'Quota (🐱)' })
   ).toBeInTheDocument()

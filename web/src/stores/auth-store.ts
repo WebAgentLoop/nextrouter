@@ -38,6 +38,10 @@ export interface AuthUser {
   group?: string
   quota?: number
   used_quota?: number
+  money?: number | null
+  used_money?: number | null
+  base_currency_symbol?: string | null
+  billing_rate?: number | null
   request_count?: number
   aff_code?: string
   aff_count?: number

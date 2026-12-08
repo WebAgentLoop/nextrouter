@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 )
 
 type RequestInput struct {
@@ -63,24 +64,25 @@ type TraceResult struct {
 // auto-group retry and settlement. It is fully serializable and contains no
 // compiled program pointers.
 type BillingSnapshot struct {
-	EstimatedImageCount       *int           `json:"estimated_image_count,omitempty"`
-	BillingMode               string         `json:"billing_mode"`
-	ModelName                 string         `json:"model_name"`
-	ExprString                string         `json:"expr_string"`
-	ExprHash                  string         `json:"expr_hash"`
-	GroupRatio                float64        `json:"group_ratio"`
-	EstimatedPromptTokens     int            `json:"estimated_prompt_tokens"`
-	EstimatedCompletionTokens int            `json:"estimated_completion_tokens"`
-	PreConsumeMultiplier      float64        `json:"pre_consume_multiplier,omitempty"` // Reservation only; zero in older snapshots means 1.
-	EstimatedQuotaBeforeGroup float64        `json:"estimated_quota_before_group"`
-	EstimatedQuotaAfterGroup  int            `json:"estimated_quota_after_group"`
-	EstimatedTier             string         `json:"estimated_tier"`
-	EstimatedBillingUnit      BillingUnit    `json:"estimated_billing_unit,omitempty"`
-	EstimatedFixedPrice       *float64       `json:"estimated_fixed_price,omitempty"`
-	QuotaPerUnit              float64        `json:"quota_per_unit"`
-	ExprVersion               int            `json:"expr_version"`
-	TaskUsageBilling          bool           `json:"task_usage_billing,omitempty"`
-	UsageFacts                map[string]any `json:"usage_facts,omitempty"`
+	EstimatedImageCount       *int    `json:"estimated_image_count,omitempty"`
+	BillingMode               string  `json:"billing_mode"`
+	ModelName                 string  `json:"model_name"`
+	ExprString                string  `json:"expr_string"`
+	ExprHash                  string  `json:"expr_hash"`
+	GroupRatio                float64 `json:"group_ratio"`
+	EstimatedPromptTokens     int     `json:"estimated_prompt_tokens"`
+	EstimatedCompletionTokens int     `json:"estimated_completion_tokens"`
+	PreConsumeMultiplier      float64 `json:"pre_consume_multiplier,omitempty"` // Reservation only; zero in older snapshots means 1.
+	// Single-track: base money only (money = USD * BillingRate * GroupRatio, 8dp).
+	BillingRate               float64         `json:"billing_rate,omitempty"`
+	EstimatedMoneyBeforeGroup decimal.Decimal `json:"estimated_money_before_group,omitempty"`
+	EstimatedMoneyAfterGroup  decimal.Decimal `json:"estimated_money_after_group,omitempty"`
+	EstimatedTier             string          `json:"estimated_tier"`
+	EstimatedBillingUnit      BillingUnit     `json:"estimated_billing_unit,omitempty"`
+	EstimatedFixedPrice       *float64        `json:"estimated_fixed_price,omitempty"`
+	ExprVersion               int             `json:"expr_version"`
+	TaskUsageBilling          bool            `json:"task_usage_billing,omitempty"`
+	UsageFacts                map[string]any  `json:"usage_facts,omitempty"`
 }
 
 // TieredResult holds everything needed after running tiered settlement.
@@ -88,20 +90,20 @@ type TieredResult struct {
 	// BillingTokens records the actual normalized inputs for successful token
 	// billing that explicitly references img_cr. Logs serialize these through
 	// the shared injection path, not as additional snapshot state.
-	BillingTokens          *TokenParams       `json:"-"`
-	ImageCount             *int               `json:"image_count,omitempty"`
-	BillingUnit            BillingUnit        `json:"billing_unit"`
-	FixedPrice             *float64           `json:"fixed_price,omitempty"`
-	ActualQuotaBeforeGroup float64            `json:"actual_quota_before_group"`
-	ActualQuotaAfterGroup  int                `json:"actual_quota_after_group"`
+	BillingTokens *TokenParams `json:"-"`
+	ImageCount    *int         `json:"image_count,omitempty"`
+	BillingUnit   BillingUnit  `json:"billing_unit"`
+	FixedPrice    *float64     `json:"fixed_price,omitempty"`
+	// Single-track: base money only (money = USD * BillingRate * GroupRatio, 8dp).
+	ActualMoneyBeforeGroup decimal.Decimal    `json:"actual_money_before_group,omitempty"`
+	ActualMoneyAfterGroup  decimal.Decimal    `json:"actual_money_after_group,omitempty"`
 	MatchedTier            string             `json:"matched_tier"`
 	RequestRules           []RequestRuleTrace `json:"request_rules,omitempty"`
 	CrossedTier            bool               `json:"crossed_tier"`
-	// Clamp records a single-request saturation event during quota conversion so the
-	// caller can surface it on the consume log for admin auditing. Nil when no
-	// clamping occurred. Not serialized: the marker is attached separately via
-	// the shared quota-saturation audit path.
-	Clamp *common.QuotaClamp `json:"-"`
+	// MoneyClamp records a money saturation event during the money-first
+	// computation above, audited via the money-saturation path.
+	// Nil when no clamping occurred. Not serialized.
+	MoneyClamp *common.MoneyClamp `json:"-"`
 }
 
 // ExprHashString returns the SHA-256 hex digest of an expression string.

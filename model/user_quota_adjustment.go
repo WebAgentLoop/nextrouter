@@ -18,18 +18,18 @@ var (
 type UserQuotaAdjustment struct {
 	UserID   int
 	Username string
-	Before   int
-	After    int
+	Before   decimal.Decimal
+	After    decimal.Decimal
 }
 
-func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuotaAdjustment, error) {
+func AdjustUserQuota(userID, operatorRole int, mode string, value decimal.Decimal) (*UserQuotaAdjustment, error) {
 	if userID <= 0 || (mode != "add" && mode != "subtract" && mode != "override") {
 		return nil, ErrInvalidUserQuotaAdjustment
 	}
-	if mode != "override" && value <= 0 {
+	if mode != "override" && value.LessThanOrEqual(decimal.Zero) {
 		return nil, ErrInvalidUserQuotaAdjustment
 	}
-	if value > common.MaxWalletQuota || value < -common.MaxWalletQuota {
+	if err := common.ValidateMoney(value); err != nil {
 		return nil, ErrWalletQuotaLimitExceeded
 	}
 
@@ -42,24 +42,24 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		if operatorRole != common.RoleRootUser && operatorRole <= user.Role {
 			return ErrUserQuotaPermission
 		}
-		if user.Quota > common.MaxWalletQuota || user.Quota < -common.MaxWalletQuota {
+		if err := common.ValidateMoney(user.Quota); err != nil {
 			return ErrWalletQuotaLimitExceeded
 		}
-		quota := decimal.NewFromInt(int64(value))
+		quota := value
 		switch mode {
 		case "add":
-			quota = decimal.NewFromInt(int64(user.Quota)).Add(quota)
+			quota = user.Quota.Add(value)
 		case "subtract":
-			quota = decimal.NewFromInt(int64(user.Quota)).Sub(quota)
+			quota = user.Quota.Sub(value)
 		}
-		after, err := common.WalletQuotaFromDecimalStrict(quota)
+		after, err := common.MoneyFromDecimalStrict(quota)
 		if err != nil {
 			return ErrWalletQuotaLimitExceeded
 		}
 		// An unchanged override is a successful operation, including on MySQL
 		// configurations that count only changed rows in RowsAffected.
-		if after != user.Quota {
-			result := tx.Model(&User{}).Where("id = ?", userID).Update("quota", after)
+		if !after.Equal(user.Quota) {
+			result := tx.Model(&User{}).Where("id = ?", userID).Update("quota", after.String())
 			if result.Error != nil {
 				return result.Error
 			}
@@ -75,10 +75,9 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 	}
 
 	// Apply only the committed difference, preserving outstanding reservations.
-	// Both balances are bounded above, so their difference fits in int64.
-	delta := int64(adjustment.After) - int64(adjustment.Before)
-	if delta != 0 {
-		if err := cacheIncrUserQuota(userID, delta); err != nil {
+	delta := adjustment.After.Sub(adjustment.Before)
+	if !delta.IsZero() {
+		if err := cacheIncrUserQuota(userID, common.MoneyToMinor(delta)); err != nil {
 			common.SysError(common.LogText("failed to sync manual quota adjustment for user %d: %s", userID, err))
 		}
 	}

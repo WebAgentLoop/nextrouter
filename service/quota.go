@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 
@@ -21,6 +22,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
+	"math"
 )
 
 type TokenDetails struct {
@@ -46,14 +48,13 @@ func hasCustomModelRatio(modelName string, currentRatio float64) bool {
 	return currentRatio != defaultRatio
 }
 
-func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
+func calculateAudioMoney(info QuotaInfo) (decimal.Decimal, *common.MoneyClamp) {
+	rate := operation_setting.GetBillingRate()
 	if info.UsePrice {
-		modelPrice := decimal.NewFromFloat(info.ModelPrice)
-		quotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		groupRatio := decimal.NewFromFloat(info.GroupRatio)
-
-		quota := modelPrice.Mul(quotaPerUnit).Mul(groupRatio)
-		return common.QuotaFromDecimalChecked(quota)
+		// Single-track: money = USD * BillingRate * GroupRatio (single rounding).
+		money, moneyClamp := common.MoneyFromDecimalChecked(
+			decimal.NewFromFloat(info.ModelPrice).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(info.GroupRatio)))
+		return money, moneyClamp
 	}
 
 	completionRatio := decimal.NewFromFloat(ratio_setting.GetCompletionRatio(info.ModelName))
@@ -62,43 +63,45 @@ func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
 
 	groupRatio := decimal.NewFromFloat(info.GroupRatio)
 	modelRatio := decimal.NewFromFloat(info.ModelRatio)
-	ratio := groupRatio.Mul(modelRatio)
 
 	inputTextTokens := decimal.NewFromInt(int64(info.InputDetails.TextTokens))
 	outputTextTokens := decimal.NewFromInt(int64(info.OutputDetails.TextTokens))
 	inputAudioTokens := decimal.NewFromInt(int64(info.InputDetails.AudioTokens))
 	outputAudioTokens := decimal.NewFromInt(int64(info.OutputDetails.AudioTokens))
 
-	quota := decimal.Zero
-	quota = quota.Add(inputTextTokens)
-	quota = quota.Add(outputTextTokens.Mul(completionRatio))
-	quota = quota.Add(inputAudioTokens.Mul(audioRatio))
-	quota = quota.Add(outputAudioTokens.Mul(audioRatio).Mul(audioCompletionRatio))
+	weighted := decimal.Zero
+	weighted = weighted.Add(inputTextTokens)
+	weighted = weighted.Add(outputTextTokens.Mul(completionRatio))
+	weighted = weighted.Add(inputAudioTokens.Mul(audioRatio))
+	weighted = weighted.Add(outputAudioTokens.Mul(audioRatio).Mul(audioCompletionRatio))
 
-	quota = quota.Mul(ratio)
-
-	// If ratio is not zero and quota is less than or equal to zero, set quota to 1
-	if !ratio.IsZero() && quota.LessThanOrEqual(decimal.Zero) {
-		quota = decimal.NewFromInt(1)
+	// Single-track: money = weightedTokens * ModelRatio * GroupRatio * Rate * 2 / 1M.
+	// (Legacy quota = weighted * ratio, money = quota * Rate / 500k; 1/500k = 2/1M.)
+	moneyRaw := weighted.Mul(modelRatio).Mul(groupRatio).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+	if !modelRatio.Mul(groupRatio).IsZero() && moneyRaw.LessThanOrEqual(decimal.Zero) {
+		// Minimum billable unit: 1e-8 base (ledger quantum).
+		moneyRaw = decimal.NewFromInt(1).Div(decimal.NewFromInt(100000000))
 	}
-
-	return common.QuotaFromDecimalChecked(quota)
+	money, moneyClamp := common.MoneyFromDecimalChecked(moneyRaw)
+	return money, moneyClamp
 }
+
+// quotaFromMoneyUnits is deleted (single-track ledger uses money only).
 
 // PreWssConsumeQuota charges the usage of one Realtime response and returns
 // the quota it charged.
-func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) (int, error) {
+func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) (decimal.Decimal, error) {
 	if relayInfo.UsePrice {
-		return 0, nil
+		return decimal.Zero, nil
 	}
 	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
 	if err != nil {
-		return 0, err
+		return decimal.Zero, err
 	}
 
 	token, err := model.GetTokenByKey(strings.TrimPrefix(relayInfo.TokenKey, "sk-"), false)
 	if err != nil {
-		return 0, err
+		return decimal.Zero, err
 	}
 
 	modelName := relayInfo.OriginModelName
@@ -137,30 +140,30 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 		GroupRatio: actualGroupRatio,
 	}
 
-	quota, clamp := calculateAudioQuota(quotaInfo)
-	noteQuotaClamp(relayInfo, clamp)
+	money, moneyClamp := calculateAudioMoney(quotaInfo)
+	noteMoneyClamp(relayInfo, moneyClamp)
 
-	if userQuota < quota {
-		return 0, fmt.Errorf("user quota is not enough, user quota: %s, need quota: %s", logger.FormatQuota(userQuota), logger.FormatQuota(quota))
+	if userQuota.LessThan(money) {
+		return decimal.Zero, fmt.Errorf("user money is not enough, user money: %s, need money: %s", logger.FormatMoney(userQuota), logger.FormatMoney(money))
 	}
 
-	if !token.UnlimitedQuota && token.RemainQuota < quota {
-		return 0, fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(token.RemainQuota), logger.FormatQuota(quota))
+	if !token.UnlimitedQuota && token.RemainQuota.LessThan(money) {
+		return decimal.Zero, fmt.Errorf("token money is not enough, token remain money: %s, need money: %s", logger.FormatMoney(token.RemainQuota), logger.FormatMoney(money))
 	}
 
-	err = PostConsumeQuota(relayInfo, quota, 0, false)
+	err = PostConsumeQuota(relayInfo, money, decimal.Zero, false)
 	if err != nil {
-		return 0, err
+		return decimal.Zero, err
 	}
-	logger.LogInfo(ctx, common.LogText("realtime streaming consume quota success, quota: %d", quota))
-	return quota, nil
+	logger.LogInfo(ctx, common.LogText("realtime streaming consume money success, money: %s", money.StringFixed(8)))
+	return money, nil
 }
 
 func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelName string,
 	usage *dto.RealtimeUsage, extraContent []*common.Message) {
 
 	var tieredResult *billingexpr.TieredResult
-	tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, billingexpr.TokenParams{
+	tieredOk, tieredMoney, tieredRes := TryTieredSettle(relayInfo, billingexpr.TokenParams{
 		P:   float64(usage.InputTokens),
 		C:   float64(usage.OutputTokens),
 		Len: float64(usage.InputTokens),
@@ -201,10 +204,10 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		GroupRatio: groupRatio,
 	}
 
-	quota, clamp := calculateAudioQuota(quotaInfo)
-	noteQuotaClamp(relayInfo, clamp)
+	money, moneyClamp := calculateAudioMoney(quotaInfo)
+	noteMoneyClamp(relayInfo, moneyClamp)
 	if tieredOk {
-		quota = tieredQuota
+		money = tieredMoney
 	}
 
 	totalTokens := usage.TotalTokens
@@ -227,17 +230,17 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	// record all the consume log even if quota is 0
 	if totalTokens == 0 {
 		// in this case, must be some error happened
-		// we cannot just return, because we may have to return the pre-consumed quota
-		quota = 0
+		// we cannot just return, because we may have to return the pre-consumed money
+		money = decimal.Zero
 		logContent = append(logContent, common.NewMessage("Possibly an upstream timeout"))
-		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d",
-			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota))
+		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume money, userId %d, channelId %d, tokenId %d, model %s, pre-consumed money %s",
+			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota.StringFixed(8)))
 	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, money)
+		model.UpdateChannelUsedQuota(relayInfo.ChannelId, money)
 	}
 
-	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
+	if err := SettleBilling(ctx, relayInfo, money); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
 
@@ -248,14 +251,14 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	if tieredResult != nil {
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
 	}
-	attachQuotaSaturation(ctx, relayInfo, other)
+	attachMoneySaturation(ctx, relayInfo, other)
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.InputTokens,
 		CompletionTokens: usage.OutputTokens,
 		ModelName:        logModel,
 		TokenName:        tokenName,
-		Quota:            quota,
+		Quota:            money,
 		Content:          logContent,
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(useTimeSeconds),
@@ -269,7 +272,9 @@ func CalcOpenRouterCacheCreateTokens(usage dto.Usage, priceData types.PriceData)
 	if priceData.CacheCreationRatio == 1 {
 		return 0
 	}
-	quotaPrice := priceData.ModelRatio / common.QuotaPerUnit
+	// Single-track: derive cache-write tokens from USD cost without quota units.
+	// quotaPrice (USD per token) = ModelRatio * 2 / 1M.
+	quotaPrice := priceData.ModelRatio * 2 / 1_000_000
 	promptCacheCreatePrice := quotaPrice * priceData.CacheCreationRatio
 	promptCacheReadPrice := quotaPrice * priceData.CacheRatio
 	completionPrice := quotaPrice * priceData.CompletionRatio
@@ -284,11 +289,11 @@ func CalcOpenRouterCacheCreateTokens(usage dto.Usage, priceData types.PriceData)
 		promptCacheReadTokens*(quotaPrice-promptCacheReadPrice) -
 		completionTokens*completionPrice) /
 		(promptCacheCreatePrice - quotaPrice)
-	quota, clamp := common.QuotaRoundChecked(value)
-	if clamp != nil {
+	// Round half away from zero, fail on non-finite.
+	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return -1
 	}
-	return quota
+	return int(math.Round(value))
 }
 
 func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []*common.Message) {
@@ -301,7 +306,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		tieredUsedVars = billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
 	}
 	var tieredResult *billingexpr.TieredResult
-	tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, BuildTieredTokenParams(usage, false, tieredUsedVars))
+	tieredOk, tieredMoney, tieredRes := TryTieredSettle(relayInfo, BuildTieredTokenParams(usage, false, tieredUsedVars))
 	if tieredOk {
 		tieredResult = tieredRes
 	}
@@ -340,10 +345,11 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		GroupRatio: groupRatio,
 	}
 
-	quota, clamp := calculateAudioQuota(quotaInfo)
-	noteQuotaClamp(relayInfo, clamp)
+	money, moneyClamp := calculateAudioMoney(quotaInfo)
+	noteMoneyClamp(relayInfo, moneyClamp)
+
 	if tieredOk {
-		quota = tieredQuota
+		money = tieredMoney
 	}
 
 	totalTokens := usage.TotalTokens
@@ -363,20 +369,20 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		}))
 	}
 
-	// record all the consume log even if quota is 0
+	// record all the consume log even if money is 0
 	if totalTokens == 0 && !fixedPriceBilling {
 		// in this case, must be some error happened
-		// we cannot just return, because we may have to return the pre-consumed quota
-		quota = 0
+		// we cannot just return, because we may have to return the pre-consumed money
+		money = decimal.Zero
 		logContent = append(logContent, common.NewMessage("Possibly an upstream timeout"))
-		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d",
-			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, billingModelName, relayInfo.FinalPreConsumedQuota))
+		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume money, userId %d, channelId %d, tokenId %d, model %s, pre-consumed money %s",
+			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, billingModelName, relayInfo.FinalPreConsumedQuota.StringFixed(8)))
 	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, money)
+		model.UpdateChannelUsedQuota(relayInfo.ChannelId, money)
 	}
 
-	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
+	if err := SettleBilling(ctx, relayInfo, money); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
 
@@ -387,14 +393,14 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	if tieredResult != nil {
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
 	}
-	attachQuotaSaturation(ctx, relayInfo, other)
+	attachMoneySaturation(ctx, relayInfo, other)
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
 		ModelName:        logModel,
 		TokenName:        tokenName,
-		Quota:            quota,
+		Quota:            money,
 		Content:          logContent,
 		TokenId:          relayInfo.TokenId,
 		UseTimeSeconds:   int(useTimeSeconds),
@@ -405,24 +411,24 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	relayInfo.PerformanceOutputTokens = int64(usage.CompletionTokens)
 }
 
-func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota int) error {
-	if quota < 0 {
+func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, money decimal.Decimal) error {
+	if money.IsNegative() {
 		return errors.New("quota cannot be negative")
 	}
 	if relayInfo.IsPlayground {
 		return nil
 	}
 	// 原子预扣：检查与扣减在同一操作中完成，并发请求不可能同时通过检查后超扣。
-	reserved, err := model.TryReserveTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, quota, relayInfo.TokenUnlimited)
+	reserved, err := model.TryReserveTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, money, relayInfo.TokenUnlimited)
 	if err != nil {
 		return err
 	}
 	if !reserved {
-		remainQuota := 0
+		remainMoney := decimal.Zero
 		if token, tokenErr := model.GetTokenByKey(relayInfo.TokenKey, false); tokenErr == nil && token != nil {
-			remainQuota = token.RemainQuota
+			remainMoney = token.RemainQuota
 		}
-		return fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(remainQuota), logger.FormatQuota(quota))
+		return fmt.Errorf("token money is not enough, token remain money: %s, need money: %s", logger.FormatMoney(remainMoney), logger.FormatMoney(money))
 	}
 	return nil
 }
@@ -432,31 +438,31 @@ type postConsumeQuotaResult struct {
 	TokenApplied   bool
 }
 
-func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) error {
-	_, err := postConsumeQuotaWithResult(relayInfo, quota, preConsumedQuota, sendEmail)
+func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, money decimal.Decimal, preConsumedMoney decimal.Decimal, sendEmail bool) error {
+	_, err := postConsumeQuotaWithResult(relayInfo, money, preConsumedMoney, sendEmail)
 	return err
 }
 
-func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) (result postConsumeQuotaResult, err error) {
+func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, money decimal.Decimal, preConsumedMoney decimal.Decimal, sendEmail bool) (result postConsumeQuotaResult, err error) {
 
 	// 1) Consume from wallet quota OR subscription item
 	if relayInfo != nil && relayInfo.BillingSource == BillingSourceSubscription {
 		if relayInfo.SubscriptionId == 0 {
 			return result, errors.New("subscription id is missing")
 		}
-		delta := int64(quota)
-		if delta != 0 {
+		delta := money
+		if !delta.IsZero() {
 			if err := model.PostConsumeUserSubscriptionDelta(relayInfo.SubscriptionId, delta); err != nil {
 				return result, err
 			}
-			relayInfo.SubscriptionPostDelta += delta
+			relayInfo.SubscriptionPostDelta = relayInfo.SubscriptionPostDelta.Add(delta)
 		}
 	} else {
 		// Wallet
-		if quota > 0 {
-			err = model.DecreaseUserQuota(relayInfo.UserId, quota, false)
+		if delta := money; delta.GreaterThan(decimal.Zero) {
+			err = model.DecreaseUserQuota(relayInfo.UserId, delta, false)
 		} else {
-			err = model.IncreaseUserQuota(relayInfo.UserId, -quota, false)
+			err = model.IncreaseUserQuota(relayInfo.UserId, money.Neg(), false)
 		}
 		if err != nil {
 			return result, err
@@ -465,10 +471,10 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 	result.FundingApplied = true
 
 	if !relayInfo.IsPlayground {
-		if quota > 0 {
-			err = model.DecreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, quota)
+		if money.GreaterThan(decimal.Zero) {
+			err = model.DecreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, money)
 		} else {
-			err = model.IncreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, -quota)
+			err = model.IncreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, money.Neg())
 		}
 		if err != nil {
 			return result, err
@@ -477,26 +483,26 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 	}
 
 	if sendEmail {
-		if (quota + preConsumedQuota) != 0 {
-			checkAndSendQuotaNotify(relayInfo, quota, preConsumedQuota)
+		if !money.Add(preConsumedMoney).IsZero() {
+			checkAndSendQuotaNotify(relayInfo, money, preConsumedMoney)
 		}
 	}
 
 	return result, nil
 }
 
-func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int) {
+func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, money decimal.Decimal, preConsumedMoney decimal.Decimal) {
 	gopool.Go(func() {
 		userSetting := relayInfo.UserSetting
-		// UserQuota is the balance before this request; quota plus
-		// preConsumedQuota is what the request finally cost.
-		balanceAfter := relayInfo.UserQuota - (quota + preConsumedQuota)
-		if !quotaReminderDue(userSetting, int64(relayInfo.UserQuota), int64(balanceAfter)) {
+		// UserQuota is the balance before this request; money plus
+		// preConsumedMoney is what the request finally cost.
+		balanceAfter := relayInfo.UserQuota.Sub(money.Add(preConsumedMoney))
+		if !quotaReminderDue(userSetting, relayInfo.UserQuota, balanceAfter) {
 			return
 		}
 		lang := userSetting.Language
 		prompt := i18n.Translate(lang, i18n.MsgNotifyQuotaLowTitle)
-		content, values := quotaNotifyContent(lang, userSetting.NotifyType, prompt, logger.FormatQuota(balanceAfter))
+		content, values := quotaNotifyContent(lang, userSetting.NotifyType, prompt, logger.FormatMoney(balanceAfter))
 		err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values))
 		if err != nil {
 			common.SysError(common.LogText("failed to send quota notify to user %d: %s", relayInfo.UserId, err.Error()))
@@ -509,21 +515,21 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 		if relayInfo == nil {
 			return
 		}
-		if relayInfo.SubscriptionId == 0 || relayInfo.SubscriptionAmountTotal <= 0 {
+		if relayInfo.SubscriptionId == 0 || relayInfo.SubscriptionAmountTotal.LessThanOrEqual(decimal.Zero) {
 			return
 		}
 
 		userSetting := relayInfo.UserSetting
-		usedBefore := relayInfo.SubscriptionAmountUsedAfterPreConsume - relayInfo.SubscriptionPreConsumed
-		usedAfter := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
-		remaining := relayInfo.SubscriptionAmountTotal - usedAfter
-		if !quotaReminderDue(userSetting, relayInfo.SubscriptionAmountTotal-usedBefore, remaining) {
+		usedBefore := relayInfo.SubscriptionAmountUsedAfterPreConsume.Sub(relayInfo.SubscriptionPreConsumed)
+		usedAfter := relayInfo.SubscriptionAmountUsedAfterPreConsume.Add(relayInfo.SubscriptionPostDelta)
+		remaining := relayInfo.SubscriptionAmountTotal.Sub(usedAfter)
+		if !quotaReminderDue(userSetting, relayInfo.SubscriptionAmountTotal.Sub(usedBefore), remaining) {
 			return
 		}
 
 		lang := userSetting.Language
 		prompt := i18n.Translate(lang, i18n.MsgNotifySubscriptionQuotaLowTitle)
-		content, values := quotaNotifyContent(lang, userSetting.NotifyType, prompt, logger.FormatQuota(int(remaining)))
+		content, values := quotaNotifyContent(lang, userSetting.NotifyType, prompt, logger.FormatMoney(remaining))
 		if err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values)); err != nil {
 			common.SysError(common.LogText("failed to send subscription quota notify to user %d: %s", relayInfo.UserId, err.Error()))
 		}
@@ -536,18 +542,18 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 // user's threshold, or the site default when the user set none. A balance
 // already below the threshold earns nothing more until a top-up lifts it back
 // above, so a user gets one reminder per drop.
-func quotaReminderDue(userSetting dto.UserSetting, before int64, after int64) bool {
+func quotaReminderDue(userSetting dto.UserSetting, before decimal.Decimal, after decimal.Decimal) bool {
 	if !common.QuotaRemindEnabled {
 		return false
 	}
 	if userSetting.QuotaWarningEnabled != nil && !*userSetting.QuotaWarningEnabled {
 		return false
 	}
-	threshold := float64(common.QuotaRemindThreshold)
+	threshold := common.QuotaRemindThreshold
 	if userSetting.QuotaWarningThreshold != 0 {
-		threshold = userSetting.QuotaWarningThreshold
+		threshold = decimal.NewFromFloat(userSetting.QuotaWarningThreshold)
 	}
-	return float64(before) >= threshold && float64(after) < threshold
+	return !before.LessThan(threshold) && after.LessThan(threshold)
 }
 
 // quotaNotifyContent renders a low-quota notice in the user's saved language.
