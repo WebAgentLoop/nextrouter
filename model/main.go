@@ -534,7 +534,12 @@ func migrateLOGDB() error {
 		if err != nil {
 			return err
 		}
-		if err := migrateMoneyColumnToDecimal(LOG_DB, moneyLedgerLogDB, logsTable, "quota", true, operation_setting.GetBillingRate()); err != nil {
+		// LOG_DB 独立时 options 表仍在主库，复用主库 options 快照，与主库迁移一致；缺失回退内存。
+		rate := readBillingRateFromOptions()
+		if rate <= 0 {
+			rate = operation_setting.GetBillingRate()
+		}
+		if err := migrateMoneyColumnToDecimal(LOG_DB, moneyLedgerLogDB, logsTable, "quota", true, rate); err != nil {
 			return err
 		}
 	}
@@ -906,13 +911,19 @@ func moneyLedgerBlockedError(dbName, tableName, columnName string, rows int64, r
 
 // migrateMoneyLedgerDecimal converts every main-DB ledger column to
 // decimal(24,8), scaling legacy quota-unit values to base money exactly once.
+// BillingRate 快照与 options 迁移一致：优先读主库 options 表
+// general_setting.billing_rate / BillingRate，缺失时回退内存 GetBillingRate()。
+// 迁移时 options 尚未 Load，内存恒为 1，rate=7.2 的站必须读表否则差 7.2 倍。
 // Any unsafe state returns an error and blocks startup; warnings cover only
 // states that a later boot (or AutoMigrate) resolves on its own.
 func migrateMoneyLedgerDecimal() error {
 	if err := ensureMoneyLedgerMigrationTable(); err != nil {
 		return err
 	}
-	rate := operation_setting.GetBillingRate()
+	rate := readBillingRateFromOptions()
+	if rate <= 0 {
+		rate = operation_setting.GetBillingRate()
+	}
 	for _, c := range moneyLedgerDecimalColumns {
 		if c.LogDB && separateLogDB() {
 			// Split log database: handled in migrateLOGDB where LOG_DB exists.
@@ -1285,7 +1296,11 @@ func migrateClickHouseMoneyColumn() error {
 	if err := ensureMoneyLedgerMigrationTable(); err != nil {
 		return err
 	}
-	rate := operation_setting.GetBillingRate()
+	// ClickHouse 无 options 表，取主库 options 快照，与主库/options 迁移一致；缺失回退内存。
+	rate := readBillingRateFromOptions()
+	if rate <= 0 {
+		rate = operation_setting.GetBillingRate()
+	}
 	tableName := "logs"
 	columnName := "quota"
 	converted, err := hasMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName)
