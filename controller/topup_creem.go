@@ -168,7 +168,8 @@ func (*CreemAdaptor) RequestPay(c *gin.Context, req *CreemPayRequest) {
 		return
 	}
 
-	logger.LogInfo(c.Request.Context(), common.LogText("Creem top-up order created user_id=%d trade_no=%s product_id=%s product_name=%q quota=%d money=%.2f", id, referenceId, selectedProduct.ProductId, selectedProduct.Name, selectedProduct.Quota, selectedProduct.Price))
+	// Product.Quota is legacy quota units (Deprecated); log display/credited base money only.
+	logger.LogInfo(c.Request.Context(), common.LogText("Creem top-up order created user_id=%d trade_no=%s product_id=%s product_name=%q quota=%s money=%s", id, referenceId, selectedProduct.ProductId, selectedProduct.Name, display.StringFixed(8), credited.StringFixed(8)))
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "success",

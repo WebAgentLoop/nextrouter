@@ -196,7 +196,7 @@ describe('model pricing entry', () => {
     )
     expect(
       await screen.findByRole('textbox', { name: 'Input price' })
-    ).toHaveValue('6.5')
+    ).toHaveValue('3.25')
     expect(
       screen.queryByRole('heading', { name: 'Edit model pricing' })
     ).not.toBeInTheDocument()

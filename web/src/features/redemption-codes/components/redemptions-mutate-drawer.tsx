@@ -52,9 +52,9 @@ import {
 } from '@/components/ui/sheet'
 import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
 import {
-  formatQuota,
   getEditableQuotaStep,
   parseQuotaFromDollars,
+  quotaUnitsToEditableAmount,
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { addTimeToDate } from '@/lib/time'
@@ -228,7 +228,10 @@ export function RedemptionsMutateDrawer({
       const name = form.getValues('name')
       if (!name?.trim()) {
         const quota = parseQuotaFromDollars(form.getValues('quota_dollars'))
-        form.setValue('name', formatQuota(quota), { shouldValidate: true })
+        // Base money single-track: default name is the plain editable amount without currency symbol.
+        form.setValue('name', String(quotaUnitsToEditableAmount(quota)), {
+          shouldValidate: true,
+        })
       }
     }
 

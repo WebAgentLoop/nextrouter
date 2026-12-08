@@ -27,28 +27,34 @@ import (
 )
 
 type Channel struct {
-	Id                 int             `json:"id"`
-	Type               int             `json:"type" gorm:"default:0"`
-	Key                string          `json:"key" gorm:"not null"`
-	OpenAIOrganization *string         `json:"openai_organization"`
-	TestModel          *string         `json:"test_model"`
-	Status             int             `json:"status" gorm:"default:1"`
-	Name               string          `json:"name" gorm:"index"`
-	Weight             *uint           `json:"weight" gorm:"default:0"`
-	CreatedTime        int64           `json:"created_time" gorm:"bigint"`
-	TestTime           int64           `json:"test_time" gorm:"bigint"`
-	ResponseTime       int             `json:"response_time"` // in milliseconds
-	BaseURL            *string         `json:"base_url" gorm:"column:base_url;default:''"`
-	Other              string          `json:"other"`
-	Balance            float64         `json:"balance"` // in USD
+	Id                 int     `json:"id"`
+	Type               int     `json:"type" gorm:"default:0"`
+	Key                string  `json:"key" gorm:"not null"`
+	OpenAIOrganization *string `json:"openai_organization"`
+	TestModel          *string `json:"test_model"`
+	Status             int     `json:"status" gorm:"default:1"`
+	Name               string  `json:"name" gorm:"index"`
+	Weight             *uint   `json:"weight" gorm:"default:0"`
+	CreatedTime        int64   `json:"created_time" gorm:"bigint"`
+	TestTime           int64   `json:"test_time" gorm:"bigint"`
+	ResponseTime       int     `json:"response_time"` // in milliseconds
+	BaseURL            *string `json:"base_url" gorm:"column:base_url;default:''"`
+	Other              string  `json:"other"`
+	// Balance 定论为 USD（非 base money）：controller/channel-billing.go 的各
+	// updateChannel*Balance 与 service/provider_plugin_balance.go 的
+	// PluginBalanceUSD/UpdatePluginKeyBalances 均写入 USD（USD 直接存，CNY 经
+	// USDExchangeRate 折算），ChannelBalanceDetail 保留上游原币种
+	// detail.amount/currency。展示经 BillingRate 换算为本位币，故前端用
+	// formatCurrencyFromUSD；已是本位币的 UsedMoney/UsedQuota 才用 formatMoneyDirect。
+	Balance            float64         `json:"balance"`
 	BalanceUpdatedTime int64           `json:"balance_updated_time" gorm:"bigint"`
 	Models             string          `json:"models"`
 	Group              string          `json:"group" gorm:"type:varchar(64);default:'default'"`
-	UsedQuota          decimal.Decimal `json:"used_quota" gorm:"type:decimal(24,8);default:0"`
+	UsedQuota          decimal.Decimal `json:"used_quota" gorm:"type:decimal(24,8);default:0"` // base money decimal(24,8)，单轨
 	// UsedMoney 与 UsedQuota 同为 base money decimal(24,8)，新写双写；历史回填取 UsedQuota。
 	// 三库兼容注释同 QuotaData，本次仅跑 SQLite 单测，需补跑 MySQL/PG。
-	UsedMoney          decimal.Decimal `json:"used_money" gorm:"type:decimal(24,8);default:0"`
-	ModelMapping       *string         `json:"model_mapping" gorm:"type:text"`
+	UsedMoney    decimal.Decimal `json:"used_money" gorm:"type:decimal(24,8);default:0"` // base money decimal(24,8)，单轨
+	ModelMapping *string         `json:"model_mapping" gorm:"type:text"`
 	//MaxInputTokens     *int    `json:"max_input_tokens" gorm:"default:0"`
 	StatusCodeMapping *string `json:"status_code_mapping" gorm:"type:varchar(1024);default:''"`
 	Priority          *int64  `json:"priority" gorm:"bigint;default:0"`
@@ -1095,8 +1101,8 @@ func UpdateChannelUsedQuota(id int, quota decimal.Decimal) {
 
 func updateChannelUsedQuota(id int, quota decimal.Decimal) {
 	err := DB.Model(&Channel{}).Where("id = ?", id).Updates(map[string]any{
-		"used_quota":  gorm.Expr("used_quota + ?", quota.String()),
-		"used_money":  gorm.Expr("used_money + ?", quota.String()),
+		"used_quota": gorm.Expr("used_quota + ?", quota.String()),
+		"used_money": gorm.Expr("used_money + ?", quota.String()),
 	}).Error
 	if err != nil {
 		common.SysLog(common.LogText("failed to update channel used quota: channel_id=%d, delta_quota=%s, error=%v", id, quota.String(), err))

@@ -38,19 +38,6 @@ export function formatCreemPrice(
 }
 
 /**
- * Format large quota numbers with K/M suffix
- */
-export function formatQuotaShort(quota: number): string {
-  if (quota >= 1000000) {
-    return `${(quota / 1000000).toFixed(1)}M`
-  }
-  if (quota >= 1000) {
-    return `${(quota / 1000).toFixed(1)}K`
-  }
-  return quota.toString()
-}
-
-/**
  * Format a base-money amount for wallet display.
  * Converges to `formatMoneyDirect` (8dp trim + base symbol); amounts here are
  * already base money, so no exchange-rate conversion happens.

@@ -948,6 +948,7 @@ export function PaymentSettingsSection({
                 </div>
 
                 <div className='grid gap-6 md:grid-cols-2'>
+                  {/* Base money single-track: Price is already fiat/base money per USD balance (Epay). Keep logic unchanged. */}
                   <FormField
                     control={form.control}
                     name='Price'

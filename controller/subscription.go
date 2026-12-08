@@ -193,11 +193,11 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 	if req.Plan.Currency == "" {
-		req.Plan.Currency = "USD"
+		req.Plan.Currency = operation_setting.GetBaseCurrencySymbol()
 	}
-	// Currency stays forced to the legacy "USD" label for DB compatibility.
-	// Amounts are base money regardless; display via BaseCurrencySymbol.
-	req.Plan.Currency = "USD"
+	// Currency historically forced to "USD"; now stores the base currency symbol.
+	// PriceAmount/TotalAmount are base money regardless.
+	req.Plan.Currency = operation_setting.GetBaseCurrencySymbol()
 	if req.Plan.AllowBalancePay == nil {
 		req.Plan.AllowBalancePay = common.GetPointer(true)
 	}
@@ -267,11 +267,11 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 	}
 	req.Plan.Id = id
 	if req.Plan.Currency == "" {
-		req.Plan.Currency = "USD"
+		req.Plan.Currency = operation_setting.GetBaseCurrencySymbol()
 	}
-	// Currency stays forced to the legacy "USD" label for DB compatibility.
-	// Amounts are base money regardless; display via BaseCurrencySymbol.
-	req.Plan.Currency = "USD"
+	// Currency historically forced to "USD"; now stores the base currency symbol.
+	// PriceAmount/TotalAmount are base money regardless.
+	req.Plan.Currency = operation_setting.GetBaseCurrencySymbol()
 	if req.Plan.DurationUnit == "" {
 		req.Plan.DurationUnit = model.SubscriptionDurationMonth
 	}

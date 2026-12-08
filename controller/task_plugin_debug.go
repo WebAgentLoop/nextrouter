@@ -173,15 +173,16 @@ func (d taskPluginSubmitDiagnostics) insertStart(task *model.Task) {
 	if d.pluginKey == "" || task == nil {
 		return
 	}
+	// Task.Quota is base money; log 8dp.
 	logger.LogDebug(
 		d.context,
-		"task_plugin subsystem=submit event=insert_start generation=%d plugin=%q public_task_id=%q platform=%q channel_id=%d quota=%d",
+		"task_plugin subsystem=submit event=insert_start generation=%d plugin=%q public_task_id=%q platform=%q channel_id=%d quota=%s",
 		d.generation,
 		d.pluginKey,
 		task.TaskID,
 		task.Platform,
 		task.ChannelId,
-		task.Quota,
+		task.Quota.StringFixed(8),
 	)
 }
 

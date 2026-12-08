@@ -399,11 +399,15 @@ export function BalanceCell({ channel }: { channel: Channel }) {
         )
       : usedFull
   let remainingFull = withSuffix(
+    // Channel.Balance is USD (not base money); formatCurrencyFromUSD applies
+    // BillingRate (USD->base). Base-money used_money uses
+    // formatQuotaWithCurrency/formatMoneyDirect instead.
     formatCurrencyFromUSD(balance, balanceFormatOptions)
   )
   let remainingDisplay =
     remainingFull.length > MAX_INLINE_BALANCE_CHARS
       ? withSuffix(
+          // Same USD balance as above, compact form only.
           formatCurrencyFromUSD(balance, {
             compact: true,
             locale,
