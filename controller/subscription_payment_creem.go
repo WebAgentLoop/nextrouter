@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/thanhpk/randstr"
 )
 
@@ -102,20 +103,20 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 	}
 
 	// Reuse Creem checkout generator by building a lightweight product reference.
-	currency := "USD"
-	switch operation_setting.GetGeneralSetting().QuotaDisplayType {
-	case operation_setting.QuotaDisplayTypeCNY:
-		currency = "CNY"
-	case operation_setting.QuotaDisplayTypeUSD:
-		currency = "USD"
-	default:
-		currency = "USD"
-	}
+	// Gateway fiat: Creem checkout is by ProductId — price and currency live on
+	// the Creem dashboard product (USD or EUR), NOT in base money and NOT in
+	// the frozen QuotaDisplayType display setting (legacy UI only; it must not
+	// decide gateway currency). genCreemLink sends ProductId only, so Price /
+	// Currency below are never transmitted; Price records the gateway-fiat
+	// equivalent of base money (base / BillingRate -> USD fiat, since
+	// BillingRate is the USD -> base multiplier) for debugging, and Currency
+	// mirrors the gateway-side charge currency default.
+	gatewayFiat := plan.PriceAmount.Div(decimal.NewFromFloat(operation_setting.GetBillingRate()))
 	product := &CreemProduct{
 		ProductId: plan.CreemProductId,
 		Name:      plan.Title,
-		Price:     plan.PriceAmount.InexactFloat64(),
-		Currency:  currency,
+		Price:     gatewayFiat.InexactFloat64(),
+		Currency:  "USD",
 		Quota:     0,
 	}
 

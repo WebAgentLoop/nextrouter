@@ -11,7 +11,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/thanhpk/randstr"
 )
 
@@ -96,11 +98,18 @@ func SubscriptionRequestWaffoPancakePay(c *gin.Context) {
 	}
 
 	expiresInSeconds := 45 * 60
+	// Gateway fiat: plan.PriceAmount is base money (decimal(24,8)), NOT fiat
+	// and NOT a USD-count. Pancake charges gateway fiat in
+	// setting.WaffoPancakeCurrency (default USD); BillingRate is the
+	// USD -> base multiplier, so base / BillingRate recovers the USD fiat to
+	// charge. SubscriptionOrder.Money above keeps the base snapshot for the
+	// ledger; only the gateway charge is converted here.
+	gatewayFiat := plan.PriceAmount.Div(decimal.NewFromFloat(operation_setting.GetBillingRate()))
 	session, err := service.CreateWaffoPancakeCheckoutSession(c.Request.Context(), &service.WaffoPancakeCreateSessionParams{
 		ProductID:     plan.WaffoPancakeProductId,
 		BuyerIdentity: service.WaffoPancakeBuyerIdentityFromUserID(user.Id),
 		PriceSnapshot: &service.WaffoPancakePriceSnapshot{
-			Amount:      plan.PriceAmount.StringFixed(2),
+			Amount:      gatewayFiat.StringFixed(2),
 			TaxCategory: "saas",
 		},
 		BuyerEmail:              getWaffoPancakeBuyerEmail(user),

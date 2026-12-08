@@ -114,10 +114,13 @@ func CreateWaffoPancakeCheckoutSession(ctx context.Context, params *WaffoPancake
 		return nil, fmt.Errorf("build Waffo Pancake client: %w", err)
 	}
 
+	// Gateway fiat: Pancake charges in waffoPancakeGatewayCurrency(), NOT base
+	// money. PriceSnapshot.Amount is already that fiat (callers convert base
+	// -> fiat); Currency only labels it.
 	sdkParams := pancake.AuthenticatedCheckoutParams{
 		CreateCheckoutSessionParams: pancake.CreateCheckoutSessionParams{
 			ProductID:               params.ProductID,
-			Currency:                "USD",
+			Currency:                waffoPancakeGatewayCurrency(),
 			BuyerEmail:              optionalString(params.BuyerEmail),
 			ExpiresInSeconds:        params.ExpiresInSeconds,
 			OrderMerchantExternalID: optionalString(params.OrderMerchantExternalID),
@@ -153,6 +156,20 @@ func optionalString(s string) *string {
 	}
 	v := s
 	return &v
+}
+
+// waffoPancakeGatewayCurrency returns the Pancake store's charge currency
+// (ISO 4217, e.g. "USD").
+//
+// Unit discipline: amounts sent to Pancake are gateway fiat in this currency —
+// NOT base money (the decimal(24,8) ledger) and NOT a USD-count. BillingRate
+// is the USD -> base multiplier, so base -> gateway-USD-fiat is
+// base / BillingRate. Falls back to "USD" when unconfigured.
+func waffoPancakeGatewayCurrency() string {
+	if c := strings.TrimSpace(setting.WaffoPancakeCurrency); c != "" {
+		return c
+	}
+	return "USD"
 }
 
 // WaffoPancakeBuyerIdentityFromUserID renders the canonical buyer identity
@@ -278,8 +295,12 @@ func CreateWaffoPancakePrimaryStore(ctx context.Context, merchantID, privateKey 
 }
 
 // CreateWaffoPancakeProductForPlan mints (and publishes) a Pancake
-// OnetimeProduct priced at `amount` USD, used as a subscription plan's
-// SubscriptionPlan.WaffoPancakeProductId.
+// OnetimeProduct priced at `amount` gateway fiat (setting.WaffoPancakeCurrency,
+// default USD), used as a subscription plan's SubscriptionPlan.WaffoPancakeProductId.
+//
+// `amount` MUST be gateway fiat (e.g. "10.00"), NOT base money: plan.PriceAmount
+// is base (decimal(24,8)) and callers holding base must convert first
+// (base / BillingRate -> USD fiat when the gateway currency is USD).
 //
 // OnetimeProduct (not SubscriptionProduct) because new-api has no renewal-
 // event handling; Pancake auto-renewing without new-api extending user
@@ -305,7 +326,7 @@ func CreateWaffoPancakeProductForPlan(ctx context.Context, merchantID, privateKe
 		StoreID: storeID,
 		Name:    name,
 		Prices: pancake.Prices{
-			"USD": {
+			waffoPancakeGatewayCurrency(): {
 				Amount:      amount,
 				TaxCategory: pancake.TaxCategory("saas"),
 			},
@@ -338,7 +359,7 @@ func CreateWaffoPancakePrimaryProduct(ctx context.Context, merchantID, privateKe
 		StoreID: storeID,
 		Name:    defaultWaffoPancakeProductName,
 		Prices: pancake.Prices{
-			"USD": {
+			waffoPancakeGatewayCurrency(): {
 				Amount:      "1.00", // overridden at checkout via PriceSnapshot
 				TaxCategory: pancake.TaxCategory("saas"),
 			},
