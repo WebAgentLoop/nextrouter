@@ -210,7 +210,9 @@ export function toNumberOrNull(value: unknown): number | null {
 function ratioToBasePrice(ratio: unknown): string {
   const num = toNumberOrNull(ratio)
   if (num === null) return ''
-  return formatPricingNumber(num * 2)
+  // Single-track base money: ratio is already the base $/1M price.
+  // Historical 500k-units residual `* 2` removed.
+  return formatPricingNumber(num)
 }
 
 function deriveLanePrice(

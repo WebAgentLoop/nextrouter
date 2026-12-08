@@ -126,7 +126,9 @@ export function getSyncPriceLines(
     ]
   }
   if (getSyncPriceKind(values) !== 'token') return []
-  const input = Number(values.model_ratio) * 2
+  // Single-track base money: model_ratio is already the base $/1M price.
+  // Historical 500k-units residual `* 2` removed.
+  const input = Number(values.model_ratio)
   const formattedInput = formatPricingNumber(input)
   const lines = [
     {

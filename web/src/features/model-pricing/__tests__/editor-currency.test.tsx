@@ -146,7 +146,7 @@ async function commit(
 }
 
 it('previews legacy conversion in the selected currency and applies only after confirmation', async () => {
-  const expression = 'tier("base", p * 2 + c * 4 + cr * 0)'
+  const expression = 'tier("base", p * 1 + c * 2 + cr * 0)'
   const effective = {
     ModelRatio: 1,
     CompletionRatio: 2,
@@ -252,19 +252,19 @@ it.each([
     name: 'custom-cache',
     ratio: 0,
     mode: 'standard',
-    expression: 'tier("base", p * 2 + c * 4 + cr * 1 + cc * 0)',
+    expression: 'tier("base", p * 1 + c * 2 + cr * 0.5 + cc * 0)',
   },
   {
     name: 'custom-claude',
     ratio: 1.5,
     mode: 'claude_ttl',
-    expression: 'tier("base", p * 2 + c * 4 + cr * 1 + cc * 3 + cc1h * 4.8)',
+    expression: 'tier("base", p * 1 + c * 2 + cr * 0.5 + cc * 1.5 + cc1h * 2.4)',
   },
   {
     name: 'custom-gpt',
     ratio: 1.5,
     mode: 'openai_ttl',
-    expression: 'tier("base", p * 2 + c * 4 + cr * 1 + cc * 3 + cc12h * 6)',
+    expression: 'tier("base", p * 1 + c * 2 + cr * 0.5 + cc * 1.5 + cc12h * 3)',
   },
 ])(
   'keeps configured cache prices visible on both sides for $name',
@@ -305,11 +305,11 @@ it.each([
       if (fixture.mode === 'openai_ttl') label = 'Cache create (30m) price'
       expect(
         within(panel).getByText(label).nextElementSibling
-      ).toHaveTextContent(`$${fixture.ratio * 2} / 1M token`)
+      ).toHaveTextContent(`$${fixture.ratio} / 1M token`)
       if (fixture.mode === 'claude_ttl') {
         expect(
           within(panel).getByText('Cache create (1h) price').nextElementSibling
-        ).toHaveTextContent('$4.8 / 1M token')
+        ).toHaveTextContent('$2.4 / 1M token')
       } else {
         expect(
           within(panel).queryByText('Cache create (1h) price')
@@ -318,7 +318,7 @@ it.each([
       if (fixture.mode === 'openai_ttl') {
         expect(
           within(panel).getByText('Cache create (12h) price').nextElementSibling
-        ).toHaveTextContent('$6 / 1M token')
+        ).toHaveTextContent('$3 / 1M token')
       } else {
         expect(
           within(panel).queryByText('Cache create (12h) price')
@@ -340,7 +340,7 @@ it.each([
     name: 'gpt-4-32k',
     inputRatio: 30,
     cacheRatio: 1,
-    expression: 'tier("base", p * 60 + c * 120)',
+    expression: 'tier("base", p * 30 + c * 60)',
   },
   {
     name: 'free-cache-model',
@@ -353,7 +353,7 @@ it.each([
     inputRatio: 30,
     cacheRatio: 1,
     createCacheRatio: 1.25,
-    expression: 'tier("base", p * 60 + c * 120 + cr * 60 + cc * 75)',
+    expression: 'tier("base", p * 30 + c * 60 + cr * 30 + cc * 37.5)',
   },
 ])(
   'merges equal cache prices while preserving explicit free cache for $name',
@@ -407,7 +407,7 @@ it.each([
       }
       expect(
         within(panel).getByText('Input price').nextElementSibling
-      ).toHaveTextContent(`$${fixture.inputRatio * 2} / 1M token`)
+      ).toHaveTextContent(`$${fixture.inputRatio} / 1M token`)
     }
     await userEvent
       .setup()
@@ -548,7 +548,7 @@ it.each([0, 2])(
       data: {
         success: true,
         data: {
-          expression: `tier("base", p * 2 + c * 4 + img * ${imageRatio * 2})`,
+          expression: `tier("base", p * 1 + c * 2 + img * ${imageRatio})`,
           effective,
         },
       },
@@ -565,7 +565,7 @@ it.each([0, 2])(
       expect(within(panel).getByText('Image input price')).toBeVisible()
       expect(
         within(panel).getByText('Image input price').nextElementSibling
-      ).toHaveTextContent(`$${imageRatio * 2} / 1M token`)
+      ).toHaveTextContent(`$${imageRatio} / 1M token`)
     }
   }
 )
@@ -614,9 +614,9 @@ it('defaults to USD, remembers a currency choice and restores it when reopened',
   expect(
     screen.getByRole('combobox', { name: 'Pricing currency' })
   ).toHaveTextContent('US dollar (USD)')
-  expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('2')
+  expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('1')
   await selectCurrency('Site currency (¥)')
-  expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('14')
+  expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('7')
   editor.unmount()
   // Rehydrate from browser storage, rather than relying on the live store.
   const stored = localStorage.getItem('model-pricing-preferences') ?? ''
@@ -682,14 +682,14 @@ it('converts edited token prices to USD ratios while preserving unfinished decim
     target: { value: '42' },
   })
   expect(await commit(editor.ref)).toMatchObject({
-    ratio: '1.5',
+    ratio: '3',
     completionRatio: '2',
     cacheRatio: '',
   })
   await selectCurrency('US dollar (USD)')
   expect(input).toHaveValue('3')
   expect(await commit(editor.ref)).toMatchObject({
-    ratio: '1.5',
+    ratio: '3',
     completionRatio: '2',
   })
 })
@@ -737,7 +737,7 @@ it.each([0, -1, Infinity, Number.NaN, undefined])(
     })
     renderEditor()
     expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue(
-      '2'
+      '1'
     )
     expect(
       screen.getByText(

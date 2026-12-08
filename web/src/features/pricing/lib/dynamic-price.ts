@@ -199,10 +199,12 @@ function applyRechargeRate(
   price: number,
   showWithRecharge: boolean,
   priceRate: number,
-  usdExchangeRate: number
+  /** @deprecated Retained for call-site compatibility; ignored — base money displays directly without a second conversion. */
+  _usdExchangeRate = 1
 ): number {
   if (!showWithRecharge) return price
-  return (price * priceRate) / usdExchangeRate
+  if (!Number.isFinite(priceRate) || priceRate <= 0) return price
+  return price * priceRate
 }
 
 export function formatDynamicUnitPrice(

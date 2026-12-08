@@ -122,8 +122,8 @@ describe('pricing synchronization', () => {
   it('shows every dollar price inline, including explicit zero cache and audio prices', () => {
     render(<TableFixture prices={prices} />)
     expect(screen.queryAllByText('Model ratio')).toHaveLength(0)
-    expect(screen.getAllByText('$2')).toHaveLength(2)
-    expect(screen.getByText('$8')).toBeVisible()
+    expect(screen.getAllByText('$1')).toHaveLength(2)
+    expect(screen.getByText('$4')).toBeVisible()
     expect(screen.getByText('$0')).toBeVisible()
     expect(screen.getByText('Cache Read')).toBeVisible()
     expect(
@@ -140,10 +140,10 @@ describe('pricing synchronization', () => {
         (key) => key
       )
     ).toEqual([
-      { label: 'Input', value: '$4' },
+      { label: 'Input', value: '$2' },
       { label: 'Image input', value: '$0' },
-      { label: 'Audio input', value: '$12' },
-      { label: 'Audio output', value: '$48' },
+      { label: 'Audio input', value: '$6' },
+      { label: 'Audio output', value: '$24' },
     ])
   })
 
@@ -864,7 +864,7 @@ it('applies bulk changes only to existing selections, allows row overrides and s
   expect(rowA).toHaveTextContent('Per-request: $1')
   expect(rowA).toHaveTextContent('Per-request: ¥7')
   expect(within(dialog).getByText('b').closest('tr')).toHaveTextContent(
-    'Input: $49'
+    'Input: $24.5'
   )
   expect(within(dialog).getByText('c').closest('tr')).toHaveTextContent(
     'Per-request: $21'
@@ -1242,7 +1242,7 @@ it('applies multiply and divide shortcuts to selected models across filters with
     'Per-request: $1'
   )
   expect(within(dialog).getByText('b').closest('tr')).toHaveTextContent(
-    'Input: $1'
+    'Input: $0.5'
   )
   expect(within(dialog).getByText('c').closest('tr')).toHaveTextContent(
     'Per-request: $21'

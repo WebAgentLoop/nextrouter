@@ -471,9 +471,11 @@ export const ModelPricingEditorPanel = forwardRef<
     nextLaneEnabled = laneEnabled
   ) => {
     const inputPrice = toNumberOrNull(nextPromptPrice)
+    // Single-track base money: prompt price is the base price directly.
+    // Historical 500k-units residual `/ 2` removed.
     setFormValue(
       'ratio',
-      inputPrice !== null ? formatPricingNumber(inputPrice / 2) : ''
+      inputPrice !== null ? formatPricingNumber(inputPrice) : ''
     )
 
     laneConfigs.forEach(({ key }) => {

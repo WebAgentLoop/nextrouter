@@ -78,7 +78,9 @@ const toNumberOrNull = (value?: string) => {
 
 const ratioToPrice = (ratio?: string, denominator?: string) => {
   const ratioNumber = toNumberOrNull(ratio)
-  const denominatorNumber = denominator ? toNumberOrNull(denominator) : 2
+  // Single-track base money: base price displays directly.
+  // Historical 500k-units residual denominator default `2` is now `1`.
+  const denominatorNumber = denominator ? toNumberOrNull(denominator) : 1
   if (ratioNumber === null || denominatorNumber === null) return ''
   return formatPricingNumber(ratioNumber * denominatorNumber)
 }

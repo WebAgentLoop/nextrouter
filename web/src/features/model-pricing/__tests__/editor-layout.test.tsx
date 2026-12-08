@@ -116,7 +116,7 @@ it.each(['none', 'standard', 'claude_ttl', 'openai_ttl'] as const)(
     expect(within(billing).getByText('8')).toBeVisible()
     expect(within(billing).queryByText('Image input')).not.toBeInTheDocument()
     const preview = screen.getByRole('complementary', { name: 'Preview' })
-    expect(await within(preview).findByText('$16')).toBeVisible()
+    expect(await within(preview).findByText('$8')).toBeVisible()
     expect(
       within(preview).queryByText('Image input price')
     ).not.toBeInTheDocument()
@@ -143,12 +143,12 @@ it.each(['none', 'standard', 'claude_ttl', 'openai_ttl'] as const)(
         if (mode === 'openai_ttl') writeLabel = 'Cache create (30m) price'
         expect(
           within(panel).getByText(writeLabel).nextElementSibling
-        ).toHaveTextContent('$5')
+        ).toHaveTextContent('$2.5')
         if (mode === 'claude_ttl') {
           expect(
             within(panel).getByText('Cache create (1h) price')
               .nextElementSibling
-          ).toHaveTextContent('$8')
+          ).toHaveTextContent('$4')
         } else {
           expect(
             within(panel).queryByText('Cache create (1h) price')
@@ -158,7 +158,7 @@ it.each(['none', 'standard', 'claude_ttl', 'openai_ttl'] as const)(
           expect(
             within(panel).getByText('Cache create (12h) price')
               .nextElementSibling
-          ).toHaveTextContent('$10')
+          ).toHaveTextContent('$5')
         } else {
           expect(
             within(panel).queryByText('Cache create (12h) price')
