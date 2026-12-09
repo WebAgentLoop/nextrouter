@@ -2,7 +2,6 @@ package service
 
 import (
 	"encoding/base64"
-	"math"
 	"slices"
 	"strings"
 
@@ -397,11 +396,6 @@ func InjectTieredBillingInfo(other *model.LogOther, relayInfo *relaycommon.Relay
 	}
 	// Single-track base-money detail: money is the after-group base-currency
 	// amount actually settled. Existing ratio detail above is preserved.
-	rate := snap.BillingRate
-	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
-		rate = 1
-	}
-	other.SetPublic("billing_rate", rate)
 	other.SetPublic("group_ratio", snap.GroupRatio)
 	money := snap.EstimatedMoneyAfterGroup
 	if result != nil && !result.ActualMoneyAfterGroup.IsZero() {

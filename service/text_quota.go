@@ -62,7 +62,6 @@ type textQuotaSummary struct {
 	// Single-track ledger: base money only (8dp).
 	Money                  decimal.Decimal
 	ToolCallSurchargeMoney decimal.Decimal
-	BillingRate            float64
 	IsClaudeUsageSemantic  bool
 	UsageSemantic          string
 	AudioInputPrice        float64
@@ -153,8 +152,6 @@ func mergeToolSurchargeItems(items []ToolSurchargeItem) []ToolSurchargeItem {
 
 func calculateTextToolCallSurcharge(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, summary *textQuotaSummary) decimal.Decimal {
 	dGroupRatio := decimal.NewFromFloat(summary.GroupRatio)
-	rate := operation_setting.GetBillingRate()
-	dRate := decimal.NewFromFloat(rate)
 
 	var items []ToolSurchargeItem
 
@@ -182,8 +179,7 @@ func calculateTextToolCallSurcharge(ctx *gin.Context, relayInfo *relaycommon.Rel
 		surcharge = surcharge.Add(decimal.NewFromFloat(item.Price).
 			Mul(decimal.NewFromInt(int64(item.Count))).
 			Div(decimal.NewFromInt(1000)).
-			Mul(dGroupRatio).
-			Mul(dRate))
+			Mul(dGroupRatio))
 	}
 
 	return surcharge
@@ -298,9 +294,6 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	dCacheCreationRatio5m := decimal.NewFromFloat(summary.CacheCreationRatio5m)
 	dCacheCreationRatio1h := decimal.NewFromFloat(summary.CacheCreationRatio1h)
 	dCacheCreationRatio12h := decimal.NewFromFloat(summary.CacheCreationRatio12h)
-	rate := operation_setting.GetBillingRate()
-	dRate := decimal.NewFromFloat(rate)
-
 	ratio := dModelRatio.Mul(dGroupRatio)
 	summary.ToolCallSurchargeMoney = calculateTextToolCallSurcharge(ctx, relayInfo, &summary)
 
@@ -344,7 +337,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 			if summary.AudioInputPrice > 0 {
 				baseTokens = baseTokens.Sub(dAudioTokens)
 				audioInputMoney = decimal.NewFromFloat(summary.AudioInputPrice).
-					Div(decimal.NewFromInt(1000000)).Mul(dAudioTokens).Mul(dGroupRatio).Mul(dRate)
+					Div(decimal.NewFromInt(1000000)).Mul(dAudioTokens).Mul(dGroupRatio)
 			}
 		}
 
@@ -359,8 +352,8 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		promptTokensWeighted := baseTokens.Add(cachedTokensWithRatio).Add(imageTokensWithRatio).Add(cachedCreationTokensWithRatio)
 		completionWeighted := dCompletionTokens.Mul(dCompletionRatio)
 		weightedTotal := promptTokensWeighted.Add(completionWeighted).Mul(dModelRatio).Mul(dGroupRatio)
-		// Single-track: money = weightedTokens * BillingRate * 2 / 1M (8dp).
-		moneyRaw := weightedTotal.Mul(dRate).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+		// Single-track: money = weightedTokens * 2 / 1M (8dp).
+		moneyRaw := weightedTotal.Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
 		moneyRaw = moneyRaw.Add(audioInputMoney)
 		moneyRaw = relayInfo.PriceData.ApplyOtherRatiosToDecimal(moneyRaw)
 		moneyRaw = moneyRaw.Add(summary.ToolCallSurchargeMoney)
@@ -369,18 +362,16 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 			moneyRaw = decimal.NewFromInt(1).Div(decimal.NewFromInt(100000000))
 		}
 		// Single-track ledger: money only (8dp saturation).
-		summary.BillingRate = rate
 		moneyTotal, moneyClamp := common.MoneyFromDecimalChecked(moneyRaw)
 		noteMoneyClamp(relayInfo, moneyClamp)
 		summary.Money = moneyTotal
 	} else {
-		// Single-track: money = USD * BillingRate * GroupRatio (8dp), then
-		// other ratios and tool surcharge.
-		summary.BillingRate = rate
-		moneyDec, moneyClamp := common.MoneyFromDecimalChecked(dModelPrice.Mul(dRate).Mul(dGroupRatio))
+		// Single-track: money = USD * GroupRatio (8dp), then other ratios
+		// and tool surcharge.
+		moneyDec, moneyClamp := common.MoneyFromDecimalChecked(dModelPrice.Mul(dGroupRatio))
 		noteMoneyClamp(relayInfo, moneyClamp)
 		audioMoneyRaw := decimal.NewFromFloat(summary.AudioInputPrice).
-			Div(decimal.NewFromInt(1000000)).Mul(dAudioTokens).Mul(dGroupRatio).Mul(dRate)
+			Div(decimal.NewFromInt(1000000)).Mul(dAudioTokens).Mul(dGroupRatio)
 		audioMoney, audioMoneyClamp := common.MoneyFromDecimalChecked(audioMoneyRaw)
 		noteMoneyClamp(relayInfo, audioMoneyClamp)
 		moneyDec = moneyDec.Add(audioMoney)
@@ -455,8 +446,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		m := decimal.NewFromFloat(item.Price).
 			Mul(decimal.NewFromInt(int64(item.Count))).
 			Div(decimal.NewFromInt(1000)).
-			Mul(decimal.NewFromFloat(summary.GroupRatio)).
-			Mul(decimal.NewFromFloat(operation_setting.GetBillingRate()))
+			Mul(decimal.NewFromFloat(summary.GroupRatio))
 		extraContent = append(extraContent, common.NewMessage("{{name}} called {{count}} times, cost {{money}}", map[string]any{
 			"name":  item.Name,
 			"count": item.Count,
@@ -464,7 +454,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		}))
 	}
 	if summary.AudioInputPrice > 0 && summary.AudioTokens > 0 {
-		m := decimal.NewFromFloat(summary.AudioInputPrice).Div(decimal.NewFromInt(1000000)).Mul(decimal.NewFromInt(int64(summary.AudioTokens))).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(operation_setting.GetBillingRate()))
+		m := decimal.NewFromFloat(summary.AudioInputPrice).Div(decimal.NewFromInt(1000000)).Mul(decimal.NewFromInt(int64(summary.AudioTokens))).Mul(decimal.NewFromFloat(summary.GroupRatio))
 		extraContent = append(extraContent, common.NewMessage("Audio input cost {{money}}", map[string]any{"money": logger.FormatMoney(m)}))
 	}
 

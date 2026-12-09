@@ -44,7 +44,6 @@ type OpenAISubscriptionResponse struct {
 	HardLimitMoney       float64 `json:"hard_limit_money,omitempty"`
 	SystemHardLimitMoney float64 `json:"system_hard_limit_money,omitempty"`
 	BaseCurrencySymbol   string  `json:"base_currency_symbol,omitempty"`
-	BillingRate          float64 `json:"billing_rate,omitempty"`
 }
 
 type OpenAIUsageDailyCost struct {
@@ -77,7 +76,6 @@ type OpenAIUsageResponse struct {
 	// Base-currency parallel (new): deprecated TotalUsage kept above.
 	TotalUsageMoney    float64 `json:"total_usage_money,omitempty"`
 	BaseCurrencySymbol string  `json:"base_currency_symbol,omitempty"`
-	BillingRate        float64 `json:"billing_rate,omitempty"`
 }
 
 type OpenAISBUsageResponse struct {

@@ -33,9 +33,9 @@ import type { ChannelBalanceResult, ChannelBalanceWindow } from '../types'
  * other currency is shown as reported, and a unit that is no ISO currency
  * code (credits, points) follows the number.
  *
- * 定论：Channel.Balance 为 USD（非 base money），Channel.UsedMoney/UsedQuota
- * 为 base money decimal(24,8)。USD 金额经 BillingRate 换算为本位币展示，故用
- * formatCurrencyFromUSD；本位币才用 formatMoneyDirect。
+ * 定论：Channel.Balance 为 USD（基币即 USD），Channel.UsedMoney/UsedQuota
+ * 为 base money decimal(24,8)。基币直接展示，故用 formatCurrencyFromUSD
+ *（基币直接别名）或 formatMoneyDirect。
  */
 export function formatChannelBalanceAmount(
   amount: number,
@@ -44,8 +44,7 @@ export function formatChannelBalanceAmount(
 ): string {
   const code = currency?.trim() || 'USD'
   if (code.toUpperCase() === 'USD') {
-    // Upstream USD amount (detail.amount or Channel.Balance): USD->base via
-    // BillingRate, so formatCurrencyFromUSD is correct here.
+    // Upstream USD amount (detail.amount or Channel.Balance, base == USD).
     return formatCurrencyFromUSD(amount, options)
   }
   try {
@@ -79,8 +78,7 @@ export function getChannelBalanceUsedPercent(
 /**
  * The short form of a balance: unlimited, the amount in its own currency, or
  * how full its fullest window is. Without a result it is Channel.Balance in
- * USD (not base money), converted to base via BillingRate here; do not switch
- * this fallback to formatMoneyDirect, which would skip the USD->base step.
+ * USD (base == USD).
  */
 export function formatChannelBalanceSummary(
   result: ChannelBalanceResult | null | undefined,
@@ -95,7 +93,6 @@ export function formatChannelBalanceSummary(
   if (result && percent !== null) {
     return i18next.t('{{percent}}% used', { percent })
   }
-  // Fallback is Channel.Balance in USD (not base money): USD->base via
-  // BillingRate applies, so formatCurrencyFromUSD is correct here.
+  // Fallback is Channel.Balance in USD (base == USD).
   return formatCurrencyFromUSD(usdBalance, options)
 }

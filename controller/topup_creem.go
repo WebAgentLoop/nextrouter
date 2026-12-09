@@ -13,7 +13,6 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"io"
 	"math"
 	"net/http"
@@ -102,10 +101,9 @@ func (*CreemAdaptor) RequestPay(c *gin.Context, req *CreemPayRequest) {
 
 	id := c.GetInt("id")
 	// Single-track: the credited base money derives from the display price
-	// only (display * BillingRate snapshot, 8dp fail-fast), the same source
+	// only (display, base == USD, 8dp fail-fast), the same source
 	// model/topup.go RechargeCreem settles with. Product.Quota is legacy
 	// metadata (quota units) and must not enter the money path.
-	rate := operation_setting.GetBillingRate()
 	if math.IsNaN(selectedProduct.Price) || math.IsInf(selectedProduct.Price, 0) || selectedProduct.Price <= 0 {
 		logger.LogError(c.Request.Context(), common.LogText("Creem invalid product price user_id=%d product_id=%s price=%v", id, selectedProduct.ProductId, selectedProduct.Price))
 		paymentError(c, common.NewMessage("Product configuration error"))
@@ -117,7 +115,7 @@ func (*CreemAdaptor) RequestPay(c *gin.Context, req *CreemPayRequest) {
 		paymentError(c, common.NewMessage("Product configuration error"))
 		return
 	}
-	credited, err := model.TopUpMoneyFromDisplayWithRate(display, rate)
+	credited, err := model.TopUpMoneyFromDisplay(display)
 	if err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Creem product price cannot be credited user_id=%d product_id=%s price=%v error=%q", id, selectedProduct.ProductId, selectedProduct.Price, err.Error()))
 		paymentError(c, common.NewMessage("Product configuration error"))
@@ -138,15 +136,14 @@ func (*CreemAdaptor) RequestPay(c *gin.Context, req *CreemPayRequest) {
 	referenceId := "ref_" + common.Sha1([]byte(reference))
 
 	// 先创建订单记录，使用产品配置的金额和充值额度
-	// Single-track: Amount is display USD (product price), Money is the frozen
-	// credited base money (display * BillingRate snapshot). Settlement
-	// (model/topup.go RechargeCreem) credits Amount * snapshot, so both sides
+	// Single-track: Amount is display USD (product price), Money is the
+	// credited base money (display, base == USD). Settlement
+	// (model/topup.go RechargeCreem) credits Amount directly, so both sides
 	// share this one source.
 	topUp := &model.TopUp{
 		UserId:          id,
 		Amount:          display,
 		Money:           credited,
-		BillingRate:     rate,
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodCreem,
 		PaymentProvider: model.PaymentProviderCreem,

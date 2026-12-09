@@ -186,14 +186,14 @@ func epayCallbackPartnerMatches(client *epay.Client, params map[string]string) b
 
 func getPayMoney(amount int64, group string) float64 {
 	// Fiat pricing: pay = display amount * Price * topupGroupRatio * discount.
-	// Price is the Epay fiat unit price (NOT base money, NOT BillingRate);
+	// Price is the Epay fiat unit price (NOT base money);
 	// topupGroupRatio stays a pure discount coefficient. The result is the
 	// fiat actually charged, normalized to 8dp ledger precision for storage.
 	// Single-track: display amount is USD, no quota-unit bridge.
 	// TopUp.Money semantics: Epay/Waffo(/Pancake)/Creem store this fiat
 	// charge here, while Stripe stores credited base money instead.
-	// Settlement unifies on base money as Amount * frozen BillingRate
-	// snapshot (Stripe credits stored Money directly); never mix the two.
+	// Settlement unifies on base money as Amount (base == USD, Stripe credits
+	// stored Money directly); never mix the two.
 	dAmount := decimal.NewFromInt(amount)
 
 	topupGroupRatio := common.GetTopupGroupRatio(group)
@@ -355,14 +355,13 @@ func RequestEpay(c *gin.Context) {
 	}
 	amount := req.Amount
 	// TopUp row: Amount is the display-unit count; Money is the fiat actually
-	// charged (Epay path). This differs from Stripe, where Money stores
-	// credited base money. Settlement credits Amount * frozen BillingRate
-	// snapshot (see creditedTopUpMoney), so keep both fields.
+	// charged (Epay path, gateway fiat equals base). This differs from Stripe,
+	// where Money stores credited base money. Settlement credits Amount
+	// (see creditedTopUpMoney), so keep both fields.
 	topUp := &model.TopUp{
 		UserId:          id,
 		Amount:          decimal.NewFromInt(amount),
 		Money:           decimal.NewFromFloat(payMoney),
-		BillingRate:     operation_setting.GetBillingRate(),
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
 		PaymentProvider: model.PaymentProviderEpay,

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -195,17 +194,13 @@ func createEpayTestOrder(t *testing.T, userId int, tradeNo string, provider stri
 func TestRechargeEpayCreditsQuotaExactlyOnce(t *testing.T) {
 	truncateTables(t)
 
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
-
 	user := insertUserForPaymentGuardTest(t, 501, decimal.Zero)
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTONCE", PaymentProviderEpay, common.TopUpStatusPending)
 
 	alreadyDone, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
-	// money = Amount(2) * BillingRate(1) = 2, 8dp.
+	// money = Amount(2) = 2, 8dp.
 	assert.True(t, decimal.NewFromInt(2).Equal(getUserQuotaForPaymentGuardTest(t, user.Id)), "quota = %s", getUserQuotaForPaymentGuardTest(t, user.Id))
 
 	reloaded := GetTopUpByTradeNo(order.TradeNo)
@@ -222,10 +217,6 @@ func TestRechargeEpayCreditsQuotaExactlyOnce(t *testing.T) {
 func TestRechargeEpayKeepsRedisAndDatabaseCreditInSync(t *testing.T) {
 	truncateTables(t)
 	useUserCacheMiniRedis(t)
-
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
 	user := insertUserForPaymentGuardTest(t, 502, decimal.NewFromInt(7))
 	require.NoError(t, populateUserCache(*user))
@@ -251,10 +242,6 @@ func TestRechargeEpayKeepsRedisAndDatabaseCreditInSync(t *testing.T) {
 func TestRechargeEpayUpdatesPaymentMethodToActual(t *testing.T) {
 	truncateTables(t)
 
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
-
 	user := insertUserForPaymentGuardTest(t, 503, decimal.Zero)
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTMETHOD", PaymentProviderEpay, common.TopUpStatusPending)
 
@@ -270,10 +257,6 @@ func TestRechargeEpayUpdatesPaymentMethodToActual(t *testing.T) {
 
 func TestRechargeEpayRejectsForeignAndNonPendingOrders(t *testing.T) {
 	truncateTables(t)
-
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
 	user := insertUserForPaymentGuardTest(t, 504, decimal.NewFromInt(7))
 
@@ -300,12 +283,8 @@ func TestRechargeEpayRejectsForeignAndNonPendingOrders(t *testing.T) {
 func TestRechargeEpayRejectsQuotaOverflowBeforeCompletingOrder(t *testing.T) {
 	truncateTables(t)
 
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
-
 	user := insertUserForPaymentGuardTest(t, 505, decimal.NewFromInt(3))
-	// money = Amount * BillingRate; Amount = MaxMoney + 1 overflows the ledger.
+	// money = Amount; Amount = MaxMoney + 1 overflows the ledger.
 	overflowAmount := common.MaxMoney.Add(decimal.NewFromInt(1))
 	topUp := TopUp{
 		UserId:          user.Id,
@@ -326,9 +305,6 @@ func TestRechargeEpayRejectsQuotaOverflowBeforeCompletingOrder(t *testing.T) {
 }
 
 func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
 	testCases := []struct {
 		name         string

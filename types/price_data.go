@@ -38,11 +38,10 @@ type PriceData struct {
 	UsePrice              bool
 	// Single-track ledger: base-currency money only (8dp).
 	// MoneyToPreConsume is the pre-consume estimate, MoneyAmount is the
-	// per-call amount; BillingRate is the USD -> base multiplier.
+	// per-call amount; base money equals the USD price (1 base = $1 cost).
 	MoneyToPreConsume decimal.Decimal
 	MoneyAmount       decimal.Decimal
 	GroupRatioInfo    GroupRatioInfo
-	BillingRate       float64
 }
 
 func (p *PriceData) AddOtherRatio(key string, ratio float64) {

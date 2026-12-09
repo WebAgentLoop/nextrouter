@@ -9,7 +9,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
@@ -26,9 +25,6 @@ func mustTopUpMoney(t *testing.T, s string) decimal.Decimal {
 }
 
 func TestTopUpMoneyFromDisplayMoneyOnly(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
 	for _, tc := range []struct {
 		name    string
@@ -64,10 +60,7 @@ func TestTopUpMoneyFromDisplayMoneyOnly(t *testing.T) {
 }
 
 func TestTopUpMaxDisplayAmountMoneyOnly(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
-	operation_setting.GetGeneralSetting().BillingRate = 1
 	maxDisplay := model.TopUpMaxDisplayAmount()
 	assert.True(t, common.MaxMoney.Div(decimal.NewFromInt(1)).Truncate(0).Equal(maxDisplay), "max %s", maxDisplay)
 	_, err := model.TopUpMoneyFromDisplay(maxDisplay)
@@ -75,19 +68,9 @@ func TestTopUpMaxDisplayAmountMoneyOnly(t *testing.T) {
 	_, err = model.TopUpMoneyFromDisplay(maxDisplay.Add(decimal.NewFromInt(1)))
 	require.Error(t, err)
 
-	operation_setting.GetGeneralSetting().BillingRate = 7.2
-	maxScaled := model.TopUpMaxDisplayAmount()
-	assert.True(t, common.MaxMoney.Div(decimal.NewFromFloat(7.2)).Truncate(0).Equal(maxScaled), "max scaled %s", maxScaled)
-	_, err = model.TopUpMoneyFromDisplay(maxScaled)
-	require.NoError(t, err)
-	_, err = model.TopUpMoneyFromDisplay(maxScaled.Add(decimal.NewFromInt(1)))
-	require.Error(t, err)
 }
 
 func TestGetTopUpMoneyAndMaxAmountMoneyOnly(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
 	got, err := getTopUpMoney(10)
 	require.NoError(t, err)
@@ -102,9 +85,6 @@ func TestGetTopUpMoneyAndMaxAmountMoneyOnly(t *testing.T) {
 }
 
 func TestValidateTopUpMoneyMoneyOnly(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
 	maxAmount := getMaxTopUpAmount()
 	money, err := validateTopUpMoney(maxAmount)
@@ -137,9 +117,6 @@ func TestValidateCreditedMoneyMoneyOnly(t *testing.T) {
 }
 
 func TestRequestAmountRejectsTopUpThatCannotBeSettledMoneyOnly(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
-	t.Cleanup(func() { operation_setting.GetGeneralSetting().BillingRate = savedRate })
 
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
@@ -159,8 +136,6 @@ func TestRequestAmountRejectsTopUpThatCannotBeSettledMoneyOnly(t *testing.T) {
 }
 
 func TestRequestAmountRejectsTopUpThatWouldOverflowWalletMoneyOnly(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
 	oldDB := model.DB
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -168,7 +143,6 @@ func TestRequestAmountRejectsTopUpThatWouldOverflowWalletMoneyOnly(t *testing.T)
 	require.NoError(t, db.AutoMigrate(&model.User{}))
 	model.DB = db
 	t.Cleanup(func() {
-		operation_setting.GetGeneralSetting().BillingRate = savedRate
 		model.DB = oldDB
 		sqlDB, dbErr := db.DB()
 		if dbErr == nil {
@@ -202,12 +176,9 @@ func TestRequestAmountRejectsTopUpThatWouldOverflowWalletMoneyOnly(t *testing.T)
 }
 
 func TestStripeCreditedMoneyIncludesGroupRatioMoneyOnly(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
-	operation_setting.GetGeneralSetting().BillingRate = 1
 	oldRatio := common.TopupGroupRatio2JSONString()
 	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"vip":2}`))
 	t.Cleanup(func() {
-		operation_setting.GetGeneralSetting().BillingRate = savedRate
 		require.NoError(t, common.UpdateTopupGroupRatioByJSONString(oldRatio))
 	})
 

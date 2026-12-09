@@ -13,8 +13,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
-
 	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
 	"gorm.io/driver/clickhouse"
@@ -534,12 +532,9 @@ func migrateLOGDB() error {
 		if err != nil {
 			return err
 		}
-		// LOG_DB 独立时 options 表仍在主库，复用主库 options 快照，与主库迁移一致；缺失回退内存。
-		rate := readBillingRateFromOptions()
-		if rate <= 0 {
-			rate = operation_setting.GetBillingRate()
-		}
-		if err := migrateMoneyColumnToDecimal(LOG_DB, moneyLedgerLogDB, logsTable, "quota", true, rate); err != nil {
+		// LOG_DB 独立时 options 表仍在主库，复用主库 options 快照，与主库迁移一致.
+		legacyUnits := readLegacyQuotaUnitsPerUSD()
+		if err := migrateMoneyColumnToDecimal(LOG_DB, moneyLedgerLogDB, logsTable, "quota", true, legacyUnits); err != nil {
 			return err
 		}
 	}
@@ -811,6 +806,48 @@ const (
 // kept only for the one-time migration below. New code uses base money.
 const moneyLedgerLegacyUnitsPerUSD = 500000.0
 
+// readLegacyQuotaUnitsPerUSD returns the historical quota-units-per-USD scale
+// from the main-DB options table (key QuotaPerUnit), falling back to 500000
+// when missing or invalid. The base-money migration is money = quota /
+// legacyUnits.
+func readLegacyQuotaUnitsPerUSD() float64 {
+	if DB == nil {
+		return moneyLedgerLegacyUnitsPerUSD
+	}
+	if !DB.Migrator().HasTable(&Option{}) {
+		return moneyLedgerLegacyUnitsPerUSD
+	}
+	var value string
+	if err := DB.Table("options").Where("key = ?", "QuotaPerUnit").Select("value").Scan(&value).Error; err != nil {
+		return moneyLedgerLegacyUnitsPerUSD
+	}
+	if v, err := decimal.NewFromString(value); err == nil {
+		if f, _ := v.Float64(); f > 0 {
+			return f
+		}
+	}
+	return moneyLedgerLegacyUnitsPerUSD
+}
+
+// formatLegacyUnitsLiteral renders the divisor as a float literal (e.g.
+// 500000.0) so SQLite never performs integer division.
+func formatLegacyUnitsLiteral(legacyUnits float64) string {
+	s := decimal.NewFromFloat(legacyUnits).String()
+	if !containsDotOrExp(s) {
+		s += ".0"
+	}
+	return s
+}
+
+func containsDotOrExp(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' || s[i] == 'e' || s[i] == 'E' {
+			return true
+		}
+	}
+	return false
+}
+
 // moneyLedgerDecimalColumns lists every single-track ledger column that must
 // be decimal(24,8). Fresh DBs get it via AutoMigrate; old DBs upgrading from
 // int/float get it here, with legacy quota-unit values converted to base
@@ -840,15 +877,17 @@ var moneyLedgerDecimalColumns = []moneyLedgerColumn{
 }
 
 // MoneyLedgerMigration records one converted ledger column so the scaling
-// UPDATE never runs twice. The BillingRate snapshot documents which rate the
-// stored values were converted with.
+// UPDATE never runs twice. Values are converted with money = quota /
+// legacyQuotaPerUnit (500000=$1 by default).
 type MoneyLedgerMigration struct {
-	Id          int64   `gorm:"primaryKey"`
-	DbName      string  `gorm:"type:varchar(16);not null;uniqueIndex:idx_money_ledger_mig,priority:1"`
-	TableName   string  `gorm:"type:varchar(64);not null;uniqueIndex:idx_money_ledger_mig,priority:2"`
-	ColumnName  string  `gorm:"type:varchar(64);not null;uniqueIndex:idx_money_ledger_mig,priority:3"`
-	BillingRate float64 `gorm:"not null;default:0"`
-	ConvertedAt int64   `gorm:"bigint;not null;default:0"`
+	Id         int64  `gorm:"primaryKey"`
+	DbName     string `gorm:"type:varchar(16);not null;uniqueIndex:idx_money_ledger_mig,priority:1"`
+	TableName  string `gorm:"type:varchar(64);not null;uniqueIndex:idx_money_ledger_mig,priority:2"`
+	ColumnName string `gorm:"type:varchar(64);not null;uniqueIndex:idx_money_ledger_mig,priority:3"`
+	// NOTE: legacy money_ledger_migrations.billing_rate column is ignored.
+	// GORM AutoMigrate never drops columns, so old databases keep the
+	// orphaned column with no reader or writer.
+	ConvertedAt int64 `gorm:"bigint;not null;default:0"`
 }
 
 func moneyLedgerTableName(db *gorm.DB, model any) (string, error) {
@@ -889,7 +928,7 @@ func hasMoneyLedgerMigration(dbName, tableName, columnName string) (bool, error)
 	return count > 0, nil
 }
 
-func recordMoneyLedgerMigration(dbName, tableName, columnName string, rate float64) error {
+func recordMoneyLedgerMigration(dbName, tableName, columnName string) error {
 	if DB == nil {
 		return fmt.Errorf("cannot record money ledger migration for %s.%s: main database is nil", tableName, columnName)
 	}
@@ -897,7 +936,6 @@ func recordMoneyLedgerMigration(dbName, tableName, columnName string, rate float
 		DbName:      dbName,
 		TableName:   tableName,
 		ColumnName:  columnName,
-		BillingRate: rate,
 		ConvertedAt: common.GetTimestamp(),
 	}
 	return DB.Where(MoneyLedgerMigration{DbName: dbName, TableName: tableName, ColumnName: columnName}).
@@ -909,29 +947,26 @@ func recordMoneyLedgerMigration(dbName, tableName, columnName string, rate float
 // would risk treating legacy quota units as base money (a 500000x silent
 // amplification), so the operator must either restore the pre-ledger backup
 // or confirm the values are already base money by inserting the record.
-func moneyLedgerBlockedError(dbName, tableName, columnName string, rows int64, rate float64) error {
+func moneyLedgerBlockedError(dbName, tableName, columnName string, rows int64) error {
 	return fmt.Errorf("money ledger migration blocked: %s.%s is already decimal but holds %d rows with no conversion record; "+
 		"values may still be legacy quota units (500000=$1). Restore the pre-ledger backup and restart, "+
 		"or confirm the values are already base money and record (converted_at is unix seconds, use the current time): "+
-		"INSERT INTO money_ledger_migrations (db_name, table_name, column_name, billing_rate, converted_at) VALUES ('%s', '%s', '%s', %v, %d); backup advised",
-		tableName, columnName, rows, dbName, tableName, columnName, rate, common.GetTimestamp())
+		"INSERT INTO money_ledger_migrations (db_name, table_name, column_name, converted_at) VALUES ('%s', '%s', '%s', %d); backup advised",
+		tableName, columnName, rows, dbName, tableName, columnName, common.GetTimestamp())
 }
 
 // migrateMoneyLedgerDecimal converts every main-DB ledger column to
-// decimal(24,8), scaling legacy quota-unit values to base money exactly once.
-// BillingRate 快照与 options 迁移一致：优先读主库 options 表
-// general_setting.billing_rate / BillingRate，缺失时回退内存 GetBillingRate()。
-// 迁移时 options 尚未 Load，内存恒为 1，rate=7.2 的站必须读表否则差 7.2 倍。
+// decimal(24,8), scaling legacy quota-unit values to base money exactly once:
+// money = quota / legacyQuotaPerUnit (8dp). legacyQuotaPerUnit is read from
+// the main-DB options table (key QuotaPerUnit), falling back to 500000 when
+// missing or invalid.
 // Any unsafe state returns an error and blocks startup; warnings cover only
 // states that a later boot (or AutoMigrate) resolves on its own.
 func migrateMoneyLedgerDecimal() error {
 	if err := ensureMoneyLedgerMigrationTable(); err != nil {
 		return err
 	}
-	rate := readBillingRateFromOptions()
-	if rate <= 0 {
-		rate = operation_setting.GetBillingRate()
-	}
+	legacyUnits := readLegacyQuotaUnitsPerUSD()
 	for _, c := range moneyLedgerDecimalColumns {
 		if c.LogDB && separateLogDB() {
 			// Split log database: handled in migrateLOGDB where LOG_DB exists.
@@ -942,7 +977,7 @@ func migrateMoneyLedgerDecimal() error {
 			common.SysLog(common.LogText("Warning: failed to resolve table name for %s: %v", c.Column, err))
 			continue
 		}
-		if err := migrateMoneyColumnToDecimal(DB, moneyLedgerMainDB, tableName, c.Column, c.Convert, rate); err != nil {
+		if err := migrateMoneyColumnToDecimal(DB, moneyLedgerMainDB, tableName, c.Column, c.Convert, legacyUnits); err != nil {
 			return err
 		}
 	}
@@ -1102,7 +1137,7 @@ func mysqlMoneyColumnDDL(columnName string, def moneyColumnDef) string {
 // converting legacy quota-unit values to base money exactly once when
 // convert is true. Already-converted columns carry a money_ledger_migrations
 // record and are never re-scaled; ambiguous state blocks startup.
-func migrateMoneyColumnToDecimal(db *gorm.DB, dbName, tableName, columnName string, convert bool, rate float64) error {
+func migrateMoneyColumnToDecimal(db *gorm.DB, dbName, tableName, columnName string, convert bool, legacyUnits float64) error {
 	if db == nil {
 		return fmt.Errorf("money ledger migration for %s.%s requires a database connection", tableName, columnName)
 	}
@@ -1149,9 +1184,9 @@ func migrateMoneyColumnToDecimal(db *gorm.DB, dbName, tableName, columnName stri
 		if rows > 0 {
 			// Fail closed: decimal columns with data but no record may hold
 			// unconverted quota units from an earlier incomplete migration.
-			return moneyLedgerBlockedError(dbName, tableName, columnName, rows, rate)
+			return moneyLedgerBlockedError(dbName, tableName, columnName, rows)
 		}
-		if err := recordMoneyLedgerMigration(dbName, tableName, columnName, rate); err != nil {
+		if err := recordMoneyLedgerMigration(dbName, tableName, columnName); err != nil {
 			return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
 		}
 		common.SysLog(common.LogText("Money ledger %s.%s already decimal(24,8), recorded", tableName, columnName))
@@ -1177,7 +1212,7 @@ func migrateMoneyColumnToDecimal(db *gorm.DB, dbName, tableName, columnName stri
 		if err := alterMoneyColumnType(db, dbType, tableName, columnName, info); err != nil {
 			common.SysLog(common.LogText("Warning: failed to align empty %s.%s to decimal(24,8): %v (AutoMigrate covers it)", tableName, columnName, err))
 		}
-		if err := recordMoneyLedgerMigration(dbName, tableName, columnName, rate); err != nil {
+		if err := recordMoneyLedgerMigration(dbName, tableName, columnName); err != nil {
 			return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
 		}
 		return nil
@@ -1198,11 +1233,11 @@ func migrateMoneyColumnToDecimal(db *gorm.DB, dbName, tableName, columnName stri
 		// integer column would truncate to whole units. The marker is written
 		// only after the UPDATE succeeds, so a crash between the two fails
 		// closed on the next boot instead of double-scaling.
-		if err := convertMoneyColumnValues(db, dbType, tableName, columnName, rate); err != nil {
+		if err := convertMoneyColumnValues(db, dbType, tableName, columnName, legacyUnits); err != nil {
 			return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised)", tableName, columnName, err)
 		}
 	}
-	if err := recordMoneyLedgerMigration(dbName, tableName, columnName, rate); err != nil {
+	if err := recordMoneyLedgerMigration(dbName, tableName, columnName); err != nil {
 		return fmt.Errorf("money ledger migration for %s.%s: %w (backup advised; values were converted but the record write failed, refusing to continue)", tableName, columnName, err)
 	}
 	common.SysLog(common.LogText("Successfully migrated %s.%s to decimal(24,8)", tableName, columnName))
@@ -1239,42 +1274,43 @@ func countMoneyColumnRows(db *gorm.DB, tableName string) (int64, error) {
 }
 
 // convertMoneyColumnValues scales legacy quota-unit values to base money in
-// one UPDATE: money = quota / 500000 * rate (8dp), clamped to
-// [MinMoney, MaxMoney]. The WHERE clause skips zeros and NULLs (NULL
-// comparisons stay NULL, preserving nullable columns). Only legacy integer
-// columns reach this function, so every scaled value is a genuine quota unit.
-func convertMoneyColumnValues(db *gorm.DB, dbType common.DatabaseType, tableName, columnName string, rate float64) error {
+// one UPDATE: money = quota / legacyQuotaPerUnit (8dp), clamped to
+// [MinMoney, MaxMoney]. The divisor is embedded as a float literal (e.g.
+// 500000.0): with an integer literal SQLite performs integer division and
+// truncates every sub-dollar remainder to zero. The WHERE clause skips zeros
+// and NULLs (NULL comparisons stay NULL, preserving nullable columns). Only
+// legacy integer columns reach this function, so every scaled value is a
+// genuine quota unit.
+func convertMoneyColumnValues(db *gorm.DB, dbType common.DatabaseType, tableName, columnName string, legacyUnits float64) error {
 	maxMoney := common.MaxMoney.String()
 	minMoney := common.MinMoney.String()
+	divisor := formatLegacyUnitsLiteral(legacyUnits)
 	var updateSQL string
 	switch dbType {
 	case common.DatabaseTypeMySQL:
-		updateSQL = fmt.Sprintf("UPDATE `%s` SET `%s` = LEAST(GREATEST(ROUND(CAST(`%s` AS DECIMAL(32,8)) / %v * CAST(? AS DECIMAL(30,10)), 8), %s), %s) WHERE `%s` <> 0",
-			tableName, columnName, columnName, moneyLedgerLegacyUnitsPerUSD, minMoney, maxMoney, columnName)
+		updateSQL = fmt.Sprintf("UPDATE `%s` SET `%s` = LEAST(GREATEST(ROUND(CAST(`%s` AS DECIMAL(32,8)) / %s, 8), %s), %s) WHERE `%s` <> 0",
+			tableName, columnName, columnName, divisor, minMoney, maxMoney, columnName)
 	case common.DatabaseTypePostgreSQL:
-		updateSQL = fmt.Sprintf(`UPDATE "%s" SET "%s" = LEAST(GREATEST(ROUND(("%s"::numeric / %v * CAST(? AS numeric)), 8), %s), %s) WHERE "%s" <> 0`,
-			tableName, columnName, columnName, moneyLedgerLegacyUnitsPerUSD, minMoney, maxMoney, columnName)
+		updateSQL = fmt.Sprintf(`UPDATE "%s" SET "%s" = LEAST(GREATEST(ROUND(("%s"::numeric / %s), 8), %s), %s) WHERE "%s" <> 0`,
+			tableName, columnName, columnName, divisor, minMoney, maxMoney, columnName)
 	case common.DatabaseTypeSQLite:
-		// NOTE: the divisor must stay a float literal (500000.0): with an
-		// integer literal SQLite performs integer division and truncates
-		// every sub-dollar remainder to zero before scaling.
-		updateSQL = fmt.Sprintf(`UPDATE "%s" SET "%s" = min(max(round("%s" / 500000.0 * ?, 8), %s), %s) WHERE "%s" <> 0`,
-			tableName, columnName, columnName, minMoney, maxMoney, columnName)
+		updateSQL = fmt.Sprintf(`UPDATE "%s" SET "%s" = min(max(round("%s" / %s, 8), %s), %s) WHERE "%s" <> 0`,
+			tableName, columnName, columnName, divisor, minMoney, maxMoney, columnName)
 	default:
 		return fmt.Errorf("unsupported database type %s for value conversion of %s.%s", dbType, tableName, columnName)
 	}
-	result := db.Exec(updateSQL, rate)
+	result := db.Exec(updateSQL)
 	if result.Error != nil {
-		return fmt.Errorf("failed to convert %s.%s values to base money (rate %v): %w", tableName, columnName, rate, result.Error)
+		return fmt.Errorf("failed to convert %s.%s values to base money (divisor %s): %w", tableName, columnName, divisor, result.Error)
 	}
 	converted := result.RowsAffected
 	atBound, err := countMoneyColumnAtBound(db, dbType, tableName, columnName, minMoney, maxMoney)
 	if err != nil {
-		common.SysLog(common.LogText("Warning: converted %d rows in %s.%s (rate %v), bound audit unavailable: %v", converted, tableName, columnName, rate, err))
+		common.SysLog(common.LogText("Warning: converted %d rows in %s.%s (divisor %s), bound audit unavailable: %v", converted, tableName, columnName, divisor, err))
 		return nil
 	}
-	common.SysLog(common.LogText("Converted %d rows in %s.%s to base money (rate %v); %d rows at ledger bound (verify: may include pre-existing bound values)",
-		converted, tableName, columnName, rate, atBound))
+	common.SysLog(common.LogText("Converted %d rows in %s.%s to base money (divisor %s); %d rows at ledger bound (verify: may include pre-existing bound values)",
+		converted, tableName, columnName, divisor, atBound))
 	return nil
 }
 
@@ -1304,11 +1340,8 @@ func migrateClickHouseMoneyColumn() error {
 	if err := ensureMoneyLedgerMigrationTable(); err != nil {
 		return err
 	}
-	// ClickHouse 无 options 表，取主库 options 快照，与主库/options 迁移一致；缺失回退内存。
-	rate := readBillingRateFromOptions()
-	if rate <= 0 {
-		rate = operation_setting.GetBillingRate()
-	}
+	// ClickHouse 无 options 表，取主库 options 快照（QuotaPerUnit），与主库/options 迁移一致。
+	legacyUnits := readLegacyQuotaUnitsPerUSD()
 	tableName := "logs"
 	columnName := "quota"
 	converted, err := hasMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName)
@@ -1343,7 +1376,7 @@ func migrateClickHouseMoneyColumn() error {
 				common.SysLog(common.LogText("Warning: failed to align empty ClickHouse logs.quota to Decimal(24,8): %v", err))
 			}
 		}
-		if err := recordMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName, rate); err != nil {
+		if err := recordMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName); err != nil {
 			return fmt.Errorf("ClickHouse money ledger migration: %w (backup advised)", err)
 		}
 		return nil
@@ -1351,7 +1384,7 @@ func migrateClickHouseMoneyColumn() error {
 	if normalized == "decimal(24,8)" {
 		// Fail closed: decimal with data but no record may hold unconverted
 		// quota units from an earlier incomplete migration.
-		return moneyLedgerBlockedError(moneyLedgerLogDB, tableName, columnName, rows, rate)
+		return moneyLedgerBlockedError(moneyLedgerLogDB, tableName, columnName, rows)
 	}
 	if converted {
 		// Values already base money; align the type only.
@@ -1369,17 +1402,18 @@ func migrateClickHouseMoneyColumn() error {
 	if err := LOG_DB.Exec(`ALTER TABLE logs MODIFY COLUMN quota Decimal(24,8) DEFAULT 0`).Error; err != nil {
 		return fmt.Errorf("ClickHouse money ledger migration: failed to modify logs.quota type: %w (backup advised)", err)
 	}
-	rawExpr := fmt.Sprintf("quota / %v * ?", moneyLedgerLegacyUnitsPerUSD)
+	divisor := formatLegacyUnitsLiteral(legacyUnits)
+	rawExpr := fmt.Sprintf("quota / %s", divisor)
 	maxMoney := common.MaxMoney.String()
 	minMoney := common.MinMoney.String()
 	updateSQL := fmt.Sprintf(`ALTER TABLE logs UPDATE quota = CAST(if(%[1]s > %[2]s, %[2]s, if(%[1]s < %[3]s, %[3]s, round(%[1]s, 8))), 'Decimal(24,8)') WHERE quota <> 0 SETTINGS mutations_sync = 1`, rawExpr, maxMoney, minMoney)
-	if err := LOG_DB.Exec(updateSQL, rate).Error; err != nil {
-		return fmt.Errorf("ClickHouse money ledger migration: failed to convert logs.quota values (rate %v): %w (backup advised)", rate, err)
+	if err := LOG_DB.Exec(updateSQL).Error; err != nil {
+		return fmt.Errorf("ClickHouse money ledger migration: failed to convert logs.quota values (divisor %s): %w (backup advised)", divisor, err)
 	}
-	if err := recordMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName, rate); err != nil {
+	if err := recordMoneyLedgerMigration(moneyLedgerLogDB, tableName, columnName); err != nil {
 		return fmt.Errorf("ClickHouse money ledger migration: %w (backup advised; values were converted but the record write failed, refusing to continue)", err)
 	}
-	common.SysLog(common.LogText("Successfully migrated ClickHouse logs.quota to Decimal(24,8) (rate %v)", rate))
+	common.SysLog(common.LogText("Successfully migrated ClickHouse logs.quota to Decimal(24,8) (divisor %s)", divisor))
 	return nil
 }
 

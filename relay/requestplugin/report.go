@@ -22,7 +22,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
@@ -337,13 +336,9 @@ func newReportError(format types.RelayFormat, apiErr *types.NewAPIError, upstrea
 }
 
 // moneyToUSD converts base money to USD for plugin reports.
-// Single-track ledger: USD = money / BillingRate (fail-open 1).
+// Single-track ledger: base money equals USD (1 base = $1 cost).
 func moneyToUSD(m decimal.Decimal) float64 {
-	rate := operation_setting.GetBillingRate()
-	if rate <= 0 {
-		rate = 1
-	}
-	f, _ := m.Div(decimal.NewFromFloat(rate)).Float64()
+	f, _ := m.Float64()
 	return f
 }
 

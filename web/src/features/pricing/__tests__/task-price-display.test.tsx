@@ -297,11 +297,10 @@ it('refreshes memoized provider prices when the group or display currency change
         currency: {
           ...DEFAULT_CURRENCY_CONFIG,
           baseCurrencySymbol: '¥',
-          billingRate: 2,
         },
       })
     )
-    expect(view.container).toHaveTextContent('1.32/unit')
+    expect(view.container).toHaveTextContent('0.66/unit')
   } finally {
     act(() => useSystemConfigStore.getState().setConfig({ currency: previous }))
   }

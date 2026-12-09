@@ -22,7 +22,7 @@ For commercial licensing, please contact support@quantumnous.com
  * ============================================================================
  *
  * Ledger is single-track base money (`decimal(24,8)`). Balances, prices and
- * logs are already base money (`money = USD * BillingRate * GroupRatio`).
+ * logs are already base money (`money = USD * GroupRatio`).
  * Display is `<baseCurrencySymbol><amount>` with 8dp trim; no
  * `/500000` conversion, no TOKENS/CNY/CUSTOM branches.
  *
@@ -96,19 +96,12 @@ export function parseCurrencyDisplayType(
 function getConfig(): CurrencyConfig {
   const { config } = useSystemConfigStore.getState()
   const currency = config?.currency ?? DEFAULT_CURRENCY_CONFIG
-  const billingRate =
-    typeof currency?.billingRate === 'number' &&
-    Number.isFinite(currency.billingRate) &&
-    currency.billingRate > 0
-      ? currency.billingRate
-      : DEFAULT_CURRENCY_CONFIG.billingRate
   return {
     ...DEFAULT_CURRENCY_CONFIG,
     ...currency,
     baseCurrencySymbol:
       currency?.baseCurrencySymbol?.trim() ||
       DEFAULT_CURRENCY_CONFIG.baseCurrencySymbol,
-    billingRate,
   }
 }
 
@@ -206,7 +199,7 @@ export function getCurrencyDisplay() {
  * Format a base-currency money amount directly with 8dp trim + symbol prefix.
  *
  * Ledger display: balances and prices are already base money
- * (`money = USD * BillingRate * GroupRatio`), so no conversion happens here.
+ * (`money = USD * GroupRatio`), so no conversion happens here.
  * The value is rounded to 8 decimals then trailing zeros are stripped
  * (`10` → `$10`, `10.10000000` → `$10.1`).
  *
@@ -263,12 +256,12 @@ function formatMoneyNumber(
 }
 
 /**
- * Format a USD amount as base-currency money (`amount * BillingRate`).
+ * Format a USD amount as base-currency money (base == USD, no conversion).
  *
- * For already-computed base money prefer `formatMoneyDirect`.
+ * Kept as a `formatMoneyDirect` alias for call-site stability.
  * Backend decimal compat: `amountUSD` may be a quoted `"1.428"` string.
  *
- * @param amountUSD - Amount in USD units (e.g. model base price in USD)
+ * @param amountUSD - Amount in USD units (base == USD)
  * @param options - Optional formatting configuration
  * @returns Symbol-prefixed base money string
  */
@@ -276,27 +269,16 @@ export function formatCurrencyFromUSD(
   amountUSD: number | string | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
-  // Backend decimal compat: quoted `"1.428"` coerced above.
-  const coerced = coerceMoneyAmount(amountUSD)
-  if (coerced == null) return '-'
-
-  const config = getConfig()
-  const rate =
-    typeof config.billingRate === 'number' &&
-    Number.isFinite(config.billingRate) &&
-    config.billingRate > 0
-      ? config.billingRate
-      : 1
-  return formatMoneyDirect(coerced * rate, config.baseCurrencySymbol, options)
+  return formatMoneyDirect(amountUSD, undefined, options)
 }
 
 /**
  * Format USD amounts for billing/payment contexts.
  *
- * Phase 4b alias of `formatCurrencyFromUSD`: base money direct display.
+ * Base-money direct display alias of `formatMoneyDirect` (no conversion).
  * Backend decimal compat: `amountUSD` may be a quoted `"1.428"` string.
  *
- * @param amountUSD - Amount in USD units
+ * @param amountUSD - Amount in USD units (base == USD)
  * @param options - Optional formatting configuration
  * @returns Base money string
  */
@@ -304,17 +286,7 @@ export function formatBillingCurrencyFromUSD(
   amountUSD: number | string | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
-  // Backend decimal compat: quoted `"1.428"` coerced above.
-  const coerced = coerceMoneyAmount(amountUSD)
-  if (coerced == null) return '-'
-  const config = getConfig()
-  const rate =
-    typeof config.billingRate === 'number' &&
-    Number.isFinite(config.billingRate) &&
-    config.billingRate > 0
-      ? config.billingRate
-      : 1
-  return formatMoneyDirect(coerced * rate, config.baseCurrencySymbol, options)
+  return formatMoneyDirect(amountUSD, undefined, options)
 }
 
 /**

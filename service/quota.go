@@ -14,7 +14,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 
@@ -49,11 +48,10 @@ func hasCustomModelRatio(modelName string, currentRatio float64) bool {
 }
 
 func calculateAudioMoney(info QuotaInfo) (decimal.Decimal, *common.MoneyClamp) {
-	rate := operation_setting.GetBillingRate()
 	if info.UsePrice {
-		// Single-track: money = USD * BillingRate * GroupRatio (single rounding).
+		// Single-track: money = USD * GroupRatio (single rounding).
 		money, moneyClamp := common.MoneyFromDecimalChecked(
-			decimal.NewFromFloat(info.ModelPrice).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(info.GroupRatio)))
+			decimal.NewFromFloat(info.ModelPrice).Mul(decimal.NewFromFloat(info.GroupRatio)))
 		return money, moneyClamp
 	}
 
@@ -75,9 +73,8 @@ func calculateAudioMoney(info QuotaInfo) (decimal.Decimal, *common.MoneyClamp) {
 	weighted = weighted.Add(inputAudioTokens.Mul(audioRatio))
 	weighted = weighted.Add(outputAudioTokens.Mul(audioRatio).Mul(audioCompletionRatio))
 
-	// Single-track: money = weightedTokens * ModelRatio * GroupRatio * Rate * 2 / 1M.
-	// (Legacy quota = weighted * ratio, money = quota * Rate / 500k; 1/500k = 2/1M.)
-	moneyRaw := weighted.Mul(modelRatio).Mul(groupRatio).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+	// Single-track: money = weightedTokens * ModelRatio * GroupRatio * 2 / 1M.
+	moneyRaw := weighted.Mul(modelRatio).Mul(groupRatio).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
 	if !modelRatio.Mul(groupRatio).IsZero() && moneyRaw.LessThanOrEqual(decimal.Zero) {
 		// Minimum billable unit: 1e-8 base (ledger quantum).
 		moneyRaw = decimal.NewFromInt(1).Div(decimal.NewFromInt(100000000))

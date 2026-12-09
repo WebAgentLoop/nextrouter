@@ -38,15 +38,15 @@ export function usePricingData(enabled = true) {
     enabled,
   })
 
-  // Ensure rates never reach zero to prevent division errors
+  // Legacy rates are ignored — base money displays directly (base == USD).
   const priceRate = useMemo(
     () => Math.max((status?.price as number) ?? 1, 0.001),
     [status?.price]
   )
-  const usdExchangeRate = useMemo(
-    () => Math.max((status?.usd_exchange_rate as number) ?? priceRate, 0.001),
-    [status?.usd_exchange_rate, priceRate]
-  )
+  const usdExchangeRate = useMemo(() => {
+    void status
+    return 1
+  }, [status])
 
   const models = useMemo(() => {
     if (!data?.data || !data?.vendors) return []

@@ -86,9 +86,8 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 
 	groupRatioInfo := HandleGroupRatio(c, info)
 
-	// Single-track: BillingRate converts the USD base price to the base
-	// currency; group ratios stay pure discount coefficients. Money only.
-	rate := operation_setting.GetBillingRate()
+	// Single-track: base money equals the USD price; group ratios stay pure
+	// discount coefficients. Money only.
 	var moneyToPreConsume decimal.Decimal
 
 	// Check if this model uses tiered_expr billing
@@ -135,8 +134,8 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		imageRatio, _ = ratio_setting.GetImageRatio(billingModelName)
 		audioRatio = ratio_setting.GetAudioRatio(billingModelName)
 		audioCompletionRatio = ratio_setting.GetAudioCompletionRatio(billingModelName)
-		// Single-track: money = weightedTokens * ratio * BillingRate * 2 / 1M (8dp).
-		moneyRaw := decimal.NewFromFloat(preConsumedTokens).Mul(decimal.NewFromFloat(modelRatio)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+		// Single-track: money = weightedTokens * ratio * 2 / 1M (8dp).
+		moneyRaw := decimal.NewFromFloat(preConsumedTokens).Mul(decimal.NewFromFloat(modelRatio)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
 		var moneyClamp *common.MoneyClamp
 		moneyToPreConsume, moneyClamp = common.MoneyFromDecimalChecked(moneyRaw)
 		noteMoneyClamp(info, moneyClamp)
@@ -145,7 +144,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		}
 		if _, image := info.Request.(*dto.ImageRequest); image {
 			// Frozen base-money estimate before request ratios.
-			beforeRaw := decimal.NewFromFloat(preConsumedTokens).Mul(decimal.NewFromFloat(modelRatio)).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+			beforeRaw := decimal.NewFromFloat(preConsumedTokens).Mul(decimal.NewFromFloat(modelRatio)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
 			beforeMoney, beforeClamp := common.MoneyFromDecimalChecked(beforeRaw)
 			noteMoneyClamp(info, beforeClamp)
 			if beforeClamp != nil {
@@ -159,7 +158,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		}
 		if _, image := info.Request.(*dto.ImageRequest); image {
 			// Single-track: per-image money before group ratio.
-			moneyPerImage, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(rate)))
+			moneyPerImage, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(modelPrice))
 			noteMoneyClamp(info, moneyClamp)
 			if moneyClamp != nil {
 				return hosttypes.PriceData{}, moneyClamp
@@ -203,7 +202,6 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		CacheCreation1hRatio:  cacheCreationRatio1h,
 		CacheCreation12hRatio: cacheCreationRatio12h,
 		MoneyToPreConsume:     moneyToPreConsume,
-		BillingRate:           rate,
 	}
 	if usePrice {
 		for name, ratio := range meta.BillingRatios {
@@ -236,8 +234,8 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		}
 	}
 	if usePrice {
-		// Single-track: money = USD * BillingRate * GroupRatio, then other ratios.
-		usdTotal := decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio))
+		// Single-track: money = USD * GroupRatio, then other ratios.
+		usdTotal := decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio))
 		moneyTotal := priceData.ApplyOtherRatiosToDecimal(usdTotal)
 		moneyStored, moneyClamp := common.MoneyFromDecimalChecked(moneyTotal)
 		noteMoneyClamp(info, moneyClamp)
@@ -252,7 +250,6 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		logger.LogDebug(c, "model_price_helper result: %s", priceData.ToSetting())
 	}
 	info.PriceData = priceData
-	info.BillingRate = rate
 	info.MoneyPreConsume = moneyToPreConsume
 	return priceData, nil
 }
@@ -286,11 +283,10 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 
 	var moneyAmount decimal.Decimal
 	freeModel := false
-	// Single-track: money = USD * BillingRate * GroupRatio (8dp).
-	rate := operation_setting.GetBillingRate()
+	// Single-track: money = USD * GroupRatio (8dp).
 
 	if usePrice {
-		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
+		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
 		noteMoneyClamp(info, moneyClamp)
 		if moneyClamp != nil {
 			return hosttypes.PriceData{}, moneyClamp
@@ -305,7 +301,7 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 	} else {
 		// 按量计费：以模型倍率的一半作为预扣金额（美元单价）
 		usdPerCall := decimal.NewFromFloat(modelRatio).Div(decimal.NewFromInt(2))
-		money, moneyClamp := common.MoneyFromDecimalChecked(usdPerCall.Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
+		money, moneyClamp := common.MoneyFromDecimalChecked(usdPerCall.Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
 		noteMoneyClamp(info, moneyClamp)
 		if moneyClamp != nil {
 			return hosttypes.PriceData{}, moneyClamp
@@ -326,10 +322,8 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 		ModelRatio:     modelRatio,
 		UsePrice:       usePrice,
 		MoneyAmount:    moneyAmount,
-		BillingRate:    rate,
 		GroupRatioInfo: groupRatioInfo,
 	}
-	info.BillingRate = rate
 	info.MoneyPreConsume = moneyAmount
 	return priceData, nil
 }
@@ -458,11 +452,10 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 		return hosttypes.PriceData{}, fmt.Errorf("model %s tiered expr run failed: %w", billingModelName, err)
 	}
 
-	// Single-track: money = USD * BillingRate * GroupRatio (USD = rawCost
-	// per $/1M coefficients), 8dp saturation.
-	rate := operation_setting.GetBillingRate()
+	// Single-track: money = USD * GroupRatio (USD = rawCost per $/1M
+	// coefficients), 8dp saturation.
 	usd := rawCost / 1_000_000
-	moneyReserved, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(usd).Mul(decimal.NewFromFloat(rate)))
+	moneyReserved, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(usd))
 	noteMoneyClamp(info, moneyClamp)
 	if moneyClamp != nil {
 		return hosttypes.PriceData{}, moneyClamp
@@ -506,7 +499,6 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 		EstimatedBillingUnit:      trace.BillingUnit,
 		EstimatedFixedPrice:       trace.FixedPrice,
 		ExprVersion:               billingexpr.ExprVersion(exprStr),
-		BillingRate:               rate,
 		EstimatedMoneyBeforeGroup: moneyReserved,
 		EstimatedMoneyAfterGroup:  moneyAfter,
 	}
@@ -517,13 +509,11 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 		FreeModel:         freeModel,
 		GroupRatioInfo:    groupRatioInfo,
 		MoneyToPreConsume: moneyAfter,
-		BillingRate:       rate,
 	}
 
 	logger.LogDebug(c, "model_price_helper_tiered result: model=%s preConsume=%s groupRatio=%.2f tier=%s", billingModelName, preConsumedMoney.StringFixed(8), groupRatioInfo.GroupRatio, trace.MatchedTier)
 
 	info.PriceData = priceData
-	info.BillingRate = rate
 	info.MoneyPreConsume = moneyAfter
 	return priceData, nil
 }

@@ -694,7 +694,7 @@ func TestGetTokenUsageFollowsTheUserQuotaSwitchAndIPWhitelist(t *testing.T) {
 			}
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			require.True(t, response.Code, recorder.Body.String())
-			fields := []string{"base_currency_symbol", "billing_rate", "expires_at", "model_limits", "model_limits_enabled", "name", "object", "total_available", "total_available_money", "total_granted", "total_granted_money", "total_used", "total_used_money", "unlimited_quota"}
+			fields := []string{"base_currency_symbol", "expires_at", "model_limits", "model_limits_enabled", "name", "object", "total_available", "total_available_money", "total_granted", "total_granted_money", "total_used", "total_used_money", "unlimited_quota"}
 			if tc.wantUserQuota {
 				fields = append(fields, "user_quota")
 			}

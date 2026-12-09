@@ -44,7 +44,7 @@ type Channel struct {
 	// updateChannel*Balance 与 service/provider_plugin_balance.go 的
 	// PluginBalanceUSD/UpdatePluginKeyBalances 均写入 USD（USD 直接存，CNY 经
 	// USDExchangeRate 折算），ChannelBalanceDetail 保留上游原币种
-	// detail.amount/currency。展示经 BillingRate 换算为本位币，故前端用
+	// detail.amount/currency。展示为本位币，故前端用
 	// formatCurrencyFromUSD；已是本位币的 UsedMoney/UsedQuota 才用 formatMoneyDirect。
 	Balance            float64         `json:"balance"`
 	BalanceUpdatedTime int64           `json:"balance_updated_time" gorm:"bigint"`

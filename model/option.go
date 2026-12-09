@@ -168,9 +168,8 @@ func InitOptionMap() {
 	common.OptionMap["TopUpLink"] = common.TopUpLink
 	//common.OptionMap["ChatLink"] = common.ChatLink
 	//common.OptionMap["ChatLink2"] = common.ChatLink2
-	// Single-track ledger: base-currency symbol/rate flat aliases.
+	// Single-track ledger: base-currency symbol flat alias.
 	common.OptionMap["BaseCurrencySymbol"] = operation_setting.GetBaseCurrencySymbol()
-	common.OptionMap["BillingRate"] = strconv.FormatFloat(operation_setting.GetBillingRate(), 'f', -1, 64)
 	common.OptionMap["RetryTimes"] = strconv.Itoa(common.RetryTimes)
 	common.OptionMap["DataExportInterval"] = strconv.Itoa(common.DataExportInterval)
 	common.OptionMap["DataExportDefaultTime"] = common.DataExportDefaultTime
@@ -768,11 +767,6 @@ func updateOptionMap(key string, value string) (err error) {
 		// flow through handleConfigUpdate above).
 		if cfg := config.GlobalConfig.Get("general_setting"); cfg != nil {
 			_ = config.UpdateConfigFromMap(cfg, map[string]string{"base_currency_symbol": value})
-		}
-	case "BillingRate":
-		// Flat alias for general_setting.billing_rate.
-		if cfg := config.GlobalConfig.Get("general_setting"); cfg != nil {
-			_ = config.UpdateConfigFromMap(cfg, map[string]string{"billing_rate": value})
 		}
 	case "AutomaticDisableKeywords":
 		operation_setting.AutomaticDisableKeywordsFromString(value)

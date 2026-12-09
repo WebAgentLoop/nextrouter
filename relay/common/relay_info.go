@@ -181,12 +181,6 @@ type RelayInfo struct {
 
 	PriceData hosttypes.PriceData
 
-	// BillingRate is the frozen USD -> base-currency multiplier captured at
-	// pre-consume time for this request's money computation. Group ratios stay
-	// pure discount coefficients; this rate only converts the USD base price.
-	// Phase 2 dual-track: quota fields stay authoritative for ledger
-	// mutations until Phase 3 migrates the schema.
-	BillingRate float64
 	// MoneyPreConsume is the base-currency pre-consume estimate parallel to
 	// PriceData.QuotaToPreConsume, normalized to 8dp.
 	MoneyPreConsume decimal.Decimal

@@ -120,7 +120,7 @@ See [License](#-license) and [`NOTICE`](./NOTICE) for the complete terms.
 <!-- FORK-DELTA: NextRouter changes vs upstream QuantumNous/new-api.
      Update after merging any fork-only branch.
      Completeness check: git log --oneline --no-merges upstream/main..HEAD
-     Last verified: 2026-12-07 -->
+     Last verified: 2026-12-09 -->
 
 ## ✨ What's new in NextRouter
 
@@ -168,6 +168,7 @@ A new **Agent** sidebar module (`/agent`, toggle it under *Profile → Sidebar m
 
 - Fixed wallet amount display for the custom-currency (CUSTOM) mode and the Waffo Pancake payment provider.
 - Single-track ledger in base currency (`decimal(24,8)`) with customizable symbol — billing, balances and logs all settle in base money, fully diverging from upstream quota units.
+- Removed the `BillingRate` multiplier entirely — base money equals USD numbers (`money = quota / legacy QuotaPerUnit`), only the symbol is customizable.
 
 ### 📦 Releases & deployment
 

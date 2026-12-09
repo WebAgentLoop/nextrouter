@@ -10,7 +10,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 )
@@ -25,7 +24,6 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 	}
 	info.ImageRequestCount = count
 	var moneyStored decimal.Decimal
-	rate := operation_setting.GetBillingRate()
 	groupRatio := info.PriceData.GroupRatioInfo.GroupRatio
 	if snap := info.TieredBillingSnapshot; snap != nil && snap.BillingMode == "tiered_expr" {
 		// Token-only image expressions must not acquire a quantity multiplier.
@@ -43,14 +41,14 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 		if runErr != nil {
 			return types.NewErrorWithStatusCode(runErr, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
-		// Single-track: money = USD * BillingRate; reservation scaled by the
+		// Single-track: money = USD; reservation scaled by the
 		// pre-consume multiplier; group ratio applied after. Fail-fast on
 		// saturation so oversized reservations never reach the ledger.
 		usd := cost / 1_000_000
 		if snap.TaskUsageBilling {
 			usd = cost
 		}
-		moneyReserved, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(usd).Mul(decimal.NewFromFloat(rate)))
+		moneyReserved, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(usd))
 		noteMoneyClamp(info, moneyClamp)
 		if moneyClamp != nil {
 			return types.NewErrorWithStatusCode(moneyClamp, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
@@ -83,12 +81,12 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 		// Overwrite the per-attempt ratio so a failed attempt cannot leak its
 		// quantity into another channel.
 		info.PriceData.AddOtherRatio("n", float64(quantity))
-		// Single-track: price path starts from USD (ModelPrice * Rate),
+		// Single-track: price path starts from USD (ModelPrice),
 		// ratio path from the frozen base-money estimate.
 		var moneyPerImage decimal.Decimal
 		var moneyClamp *common.MoneyClamp
 		if info.PriceData.UsePrice {
-			moneyPerImage, moneyClamp = common.MoneyFromDecimalChecked(decimal.NewFromFloat(info.PriceData.ModelPrice).Mul(decimal.NewFromFloat(rate)))
+			moneyPerImage, moneyClamp = common.MoneyFromDecimalChecked(decimal.NewFromFloat(info.PriceData.ModelPrice))
 		} else {
 			moneyPerImage, moneyClamp = common.MoneyFromDecimalChecked(info.ImageMoneyBeforeGroup)
 		}
@@ -109,8 +107,6 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 		}
 	}
 	info.PriceData.MoneyToPreConsume = moneyStored
-	info.PriceData.BillingRate = rate
-	info.BillingRate = rate
 	info.MoneyPreConsume = moneyStored
 	if moneyStored.IsZero() && info.Billing == nil {
 		return nil

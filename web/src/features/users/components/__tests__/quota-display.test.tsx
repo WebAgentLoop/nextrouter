@@ -234,7 +234,6 @@ it('shows the custom symbol only in the column header', () => {
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
       baseCurrencySymbol: '🐱',
-      billingRate: 1,
     },
   })
   render(
@@ -417,7 +416,6 @@ it('updates the header unit and converted amounts together when currency setting
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
         baseCurrencySymbol: '¥',
-        billingRate: 1,
       },
     })
   )

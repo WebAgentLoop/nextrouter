@@ -222,7 +222,6 @@ func GetTokenStatus(c *gin.Context) {
 		"total_available":       token.RemainQuota,
 		"total_available_money": remainMoney.InexactFloat64(),
 		"base_currency_symbol":  operation_setting.GetBaseCurrencySymbol(),
-		"billing_rate":          operation_setting.GetBillingRate(),
 		"expires_at":            expiredAt * 1000,
 	})
 }
@@ -275,7 +274,6 @@ func GetTokenUsage(c *gin.Context) {
 	data["total_used_money"] = token.UsedQuota.InexactFloat64()
 	data["total_available_money"] = token.RemainQuota.InexactFloat64()
 	data["base_currency_symbol"] = operation_setting.GetBaseCurrencySymbol()
-	data["billing_rate"] = operation_setting.GetBillingRate()
 	// 用户额度只在令牌允许时返回；IP 白名单已由 TokenAuthReadOnly 检查。
 	if token.AllowUserQuotaQuery {
 		userQuota, err := model.GetUserQuota(token.UserId, false)

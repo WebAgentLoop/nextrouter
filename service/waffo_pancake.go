@@ -162,9 +162,8 @@ func optionalString(s string) *string {
 // (ISO 4217, e.g. "USD").
 //
 // Unit discipline: amounts sent to Pancake are gateway fiat in this currency —
-// NOT base money (the decimal(24,8) ledger) and NOT a USD-count. BillingRate
-// is the USD -> base multiplier, so base -> gateway-USD-fiat is
-// base / BillingRate. Falls back to "USD" when unconfigured.
+// base money (the decimal(24,8) ledger, 1 base = $1 cost). Base numbers are
+// USD numbers. Falls back to "USD" when unconfigured.
 func waffoPancakeGatewayCurrency() string {
 	if c := strings.TrimSpace(setting.WaffoPancakeCurrency); c != "" {
 		return c
@@ -298,9 +297,9 @@ func CreateWaffoPancakePrimaryStore(ctx context.Context, merchantID, privateKey 
 // OnetimeProduct priced at `amount` gateway fiat (setting.WaffoPancakeCurrency,
 // default USD), used as a subscription plan's SubscriptionPlan.WaffoPancakeProductId.
 //
-// `amount` MUST be gateway fiat (e.g. "10.00"), NOT base money: plan.PriceAmount
-// is base (decimal(24,8)) and callers holding base must convert first
-// (base / BillingRate -> USD fiat when the gateway currency is USD).
+// `amount` MUST be gateway fiat (e.g. "10.00"): plan.PriceAmount is base
+// (decimal(24,8), 1 base = $1 cost) and base numbers are USD numbers, so the
+// base amount is used directly when the gateway currency is USD.
 //
 // OnetimeProduct (not SubscriptionProduct) because new-api has no renewal-
 // event handling; Pancake auto-renewing without new-api extending user

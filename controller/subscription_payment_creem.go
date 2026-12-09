@@ -10,9 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
-	"github.com/shopspring/decimal"
 	"github.com/thanhpk/randstr"
 )
 
@@ -108,10 +106,9 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 	// the frozen QuotaDisplayType display setting (legacy UI only; it must not
 	// decide gateway currency). genCreemLink sends ProductId only, so Price /
 	// Currency below are never transmitted; Price records the gateway-fiat
-	// equivalent of base money (base / BillingRate -> USD fiat, since
-	// BillingRate is the USD -> base multiplier) for debugging, and Currency
+	// equivalent of base money (base == USD) for debugging, and Currency
 	// mirrors the gateway-side charge currency default.
-	gatewayFiat := plan.PriceAmount.Div(decimal.NewFromFloat(operation_setting.GetBillingRate()))
+	gatewayFiat := plan.PriceAmount
 	product := &CreemProduct{
 		ProductId: plan.CreemProductId,
 		Name:      plan.Title,

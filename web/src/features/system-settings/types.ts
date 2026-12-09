@@ -298,7 +298,6 @@ export type BillingSettings = {
    */
   'general_setting.custom_currency_exchange_rate': number
   'general_setting.base_currency_symbol': string
-  'general_setting.billing_rate': number
   DisplayTokenStatEnabled: boolean
   ModelPrice: string
   ModelRatio: string

@@ -56,10 +56,10 @@ func RequestWaffoPancakeAmount(c *gin.Context) {
 
 func getWaffoPancakePayMoney(amount int64, group string) float64 {
 	// Fiat pricing: pay = display * unit price * ratio * discount (8dp storage).
-	// WaffoPancakeUnitPrice is fiat/display (NOT base money, NOT BillingRate);
+	// WaffoPancakeUnitPrice is fiat/display (NOT base money);
 	// gateway scales differ, do not mix them. The result is the fiat actually
 	// charged (stored in TopUp.Money); settlement credits base money as
-	// Amount * frozen BillingRate snapshot.
+	// Amount (base == USD).
 	// Single-track: display is USD, no quota-unit bridge.
 	dAmount := decimal.NewFromInt(amount)
 
@@ -379,12 +379,11 @@ func RequestWaffoPancakePay(c *gin.Context) {
 	tradeNo := fmt.Sprintf("WAFFO_PANCAKE-%d-%d-%s", id, time.Now().UnixMilli(), randstr.String(6))
 	// TopUp row: Amount = display count, Money = fiat charge (Pancake path).
 	// Differs from Stripe where Money stores credited base money. Settlement
-	// credits Amount * frozen BillingRate snapshot.
+	// credits Amount directly.
 	topUp := &model.TopUp{
 		UserId:          id,
 		Amount:          decimal.NewFromInt(normalizeWaffoPancakeTopUpAmount(req.Amount)),
 		Money:           decimal.NewFromFloat(payMoney),
-		BillingRate:     operation_setting.GetBillingRate(),
 		TradeNo:         tradeNo,
 		PaymentMethod:   model.PaymentMethodWaffoPancake,
 		PaymentProvider: model.PaymentProviderWaffoPancake,

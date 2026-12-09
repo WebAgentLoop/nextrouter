@@ -307,10 +307,7 @@ func Register(c *gin.Context) {
 			common.SysLog(common.LogText("failed to generate token key: %s", err.Error()))
 			return
 		}
-		defaultMoney := decimal.NewFromFloat(operation_setting.GetBillingRate())
-		if defaultMoney.LessThanOrEqual(decimal.Zero) {
-			defaultMoney = decimal.NewFromInt(1)
-		}
+		defaultMoney := decimal.NewFromInt(1)
 		// 生成默认令牌
 		token := model.Token{
 			UserId:             insertedUser.Id, // 使用插入后的用户ID
@@ -528,7 +525,6 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"money":                quotaMoney.InexactFloat64(),
 		"used_money":           usedMoney.InexactFloat64(),
 		"base_currency_symbol": operation_setting.GetBaseCurrencySymbol(),
-		"billing_rate":         operation_setting.GetBillingRate(),
 		"request_count":        user.RequestCount,
 		"aff_code":             user.AffCode,
 		"aff_count":            user.AffCount,
@@ -537,13 +533,13 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"aff_money":            user.AffQuota.InexactFloat64(),
 		"aff_history_money":    user.AffHistoryQuota.InexactFloat64(),
 		// subscription_money 由订阅接口提供明细，此处回填 0 占位，保证前端双参不断裂。
-		"subscription_money":   0.0,
-		"inviter_id":           user.InviterId,
-		"linux_do_id":          user.LinuxDOId,
-		"setting":              user.Setting,
-		"stripe_customer":      user.StripeCustomer,
-		"sidebar_modules":      userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"permissions":          permissions,
+		"subscription_money": 0.0,
+		"inviter_id":         user.InviterId,
+		"linux_do_id":        user.LinuxDOId,
+		"setting":            user.Setting,
+		"stripe_customer":    user.StripeCustomer,
+		"sidebar_modules":    userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"permissions":        permissions,
 	}
 }
 

@@ -610,15 +610,11 @@ func resolveAsyncImageActualQuota(info *relaycommon.RelayInfo, usage *dto.Usage)
 	}
 
 	groupRatio := info.PriceData.GroupRatioInfo.GroupRatio
-	rate := info.BillingRate
-	if rate <= 0 {
-		rate = operation_setting.GetBillingRate()
-	}
 	if info.PriceData.UsePrice {
 		if info.PriceData.FreeModel || groupRatio == 0 || info.PriceData.ModelPrice == 0 {
 			return decimal.Zero
 		}
-		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(info.PriceData.ModelPrice).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromInt(int64(imageN))))
+		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(info.PriceData.ModelPrice).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromInt(int64(imageN))))
 		if moneyClamp != nil {
 			return preConsumed
 		}
@@ -631,7 +627,7 @@ func resolveAsyncImageActualQuota(info *relaycommon.RelayInfo, usage *dto.Usage)
 		return decimal.Zero
 	}
 	baseTokens := float64(prompt) + float64(completion)*info.PriceData.CompletionRatio
-	moneyRaw := decimal.NewFromFloat(baseTokens).Mul(decimal.NewFromFloat(info.PriceData.ModelRatio)).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromFloat(info.PriceData.OtherRatioMultiplier())).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+	moneyRaw := decimal.NewFromFloat(baseTokens).Mul(decimal.NewFromFloat(info.PriceData.ModelRatio)).Mul(decimal.NewFromFloat(groupRatio)).Mul(decimal.NewFromFloat(info.PriceData.OtherRatioMultiplier())).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
 	money, moneyClamp := common.MoneyFromDecimalChecked(moneyRaw)
 	if moneyClamp != nil {
 		return preConsumed

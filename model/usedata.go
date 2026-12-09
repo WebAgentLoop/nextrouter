@@ -172,7 +172,7 @@ func increaseQuotaData(quotaData *QuotaData) {
 
 func backfillQuotaDataMoney(rows []*QuotaData) {
 	// 历史已入库旧 units 无 money 列值：运行时回填为 Quota 本身（单轨 base money）。
-	// 旧版换算 money=quota/500000*BillingRate 仅适用于迁移前的旧单位制，
+	// 旧版换算 money=quota/500000 仅适用于迁移前的旧单位制，
 	// 迁移已将 quota 列转为 base，此处不再二次换算，避免前端启发式。
 	for _, row := range rows {
 		if row == nil {

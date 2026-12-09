@@ -244,8 +244,6 @@ export interface UserWalletData {
   used_money?: number | null
   /** Ledger display symbol */
   base_currency_symbol?: string | null
-  /** USD -> base multiplier */
-  billing_rate?: number | null
   /** Total request count */
   request_count: number
   /** Affiliate quota (pending rewards, legacy units) */

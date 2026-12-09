@@ -105,7 +105,7 @@ NextRouter **基於 [`QuantumNous/new-api`](https://github.com/QuantumNous/new-a
 <!-- FORK-DELTA: NextRouter changes vs upstream QuantumNous/new-api.
      Update after merging any fork-only branch.
      Completeness check: git log --oneline --no-merges upstream/main..HEAD
-     Last verified: 2026-12-07 -->
+     Last verified: 2026-12-09 -->
 
 ## ✨ NextRouter 相比上游的改進
 
@@ -153,6 +153,7 @@ NextRouter **基於 [`QuantumNous/new-api`](https://github.com/QuantumNous/new-a
 
 - 修正自訂貨幣（CUSTOM）模式與 Waffo Pancake 支付方式的錢包金額顯示。
 - 本位幣單軌帳本（`decimal(24,8)`）+ 符號自訂——計費、餘額與日誌統一以本位幣結算，徹底告別上游 quota 單位，完全分叉。
+- 徹底移除 `BillingRate` 倍率——本位幣即美元數值（`money = quota / 老QuotaPerUnit`），僅符號可自訂。
 
 ### 📦 發布與部署
 

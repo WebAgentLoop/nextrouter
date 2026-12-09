@@ -57,7 +57,6 @@ beforeEach(() => {
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
       baseCurrencySymbol: '¥',
-      billingRate: 7,
     },
   })
   vi.spyOn(api, 'get').mockResolvedValue({
@@ -177,8 +176,8 @@ it('previews legacy conversion in the selected currency and applies only after c
   const after = within(dialog).getByRole('region', {
     name: 'After conversion',
   })
-  expect(within(before).getAllByText(/¥14/).length).toBeGreaterThan(0)
-  expect(within(after).getAllByText(/¥14/).length).toBeGreaterThan(0)
+  expect(within(before).getAllByText(/¥2/).length).toBeGreaterThan(0)
+  expect(within(after).getAllByText(/¥2/).length).toBeGreaterThan(0)
   expect(within(before).getByText(/^¥0 /)).toBeVisible()
   expect(within(after).getByText(/^¥0 /)).toBeVisible()
   expect(within(after).getByText(expression)).toBeVisible()
@@ -616,7 +615,7 @@ it('defaults to USD, remembers a currency choice and restores it when reopened',
   ).toHaveTextContent('US dollar (USD)')
   expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('1')
   await selectCurrency('Site currency (¥)')
-  expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('7')
+  expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue('1')
   editor.unmount()
   // Rehydrate from browser storage, rather than relying on the live store.
   const stored = localStorage.getItem('model-pricing-preferences') ?? ''
@@ -643,7 +642,7 @@ it('opens currency help by keyboard and restores focus after Escape', async () =
     within(dialog).getByText(/The system always bills in USD/)
   ).toBeVisible()
   expect(
-    within(dialog).getByText('Current exchange rate: 1 USD = 7 ¥')
+    within(dialog).getByText('Current exchange rate: 1 USD = 1 ¥')
   ).toBeVisible()
   await user.keyboard('{Escape}')
   await waitFor(() => expect(help).toHaveFocus())
@@ -661,7 +660,6 @@ it('switches currencies and refreshes exchange rates without changing stored pri
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
         baseCurrencySymbol: '¥',
-        billingRate: 3,
       },
     })
   )
@@ -682,14 +680,14 @@ it('converts edited token prices to USD ratios while preserving unfinished decim
     target: { value: '42' },
   })
   expect(await commit(editor.ref)).toMatchObject({
-    ratio: '3',
+    ratio: '21',
     completionRatio: '2',
     cacheRatio: '',
   })
   await selectCurrency('US dollar (USD)')
-  expect(input).toHaveValue('3')
+  expect(input).toHaveValue('21.')
   expect(await commit(editor.ref)).toMatchObject({
-    ratio: '3',
+    ratio: '21',
     completionRatio: '2',
   })
 })
@@ -701,7 +699,7 @@ it.each(['0', '0.0000007', '14'])(
     await selectCurrency('Site currency (¥)')
     const fixed = screen.getByRole('textbox', { name: 'Fixed price' })
     fireEvent.change(fixed, { target: { value: price } })
-    const expected = { '0': '0', '0.0000007': '0.0000001', '14': '2' }[price]
+    const expected = { '0': '0', '0.0000007': '0.0000007', '14': '14' }[price]
     expect(Number((await commit(editor.ref))?.price)).toBe(Number(expected))
     await selectCurrency('US dollar (USD)')
     expect(fixed).toHaveValue(expected)
@@ -713,45 +711,37 @@ it('uses the custom currency exchange rate instead of the CNY exchange rate', as
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
       baseCurrencySymbol: '€',
-      billingRate: 0.5,
     },
   })
   const editor = renderEditor({ price: '2', billingMode: 'per-request' })
   await selectCurrency('Site currency (€)')
   const fixed = screen.getByRole('textbox', { name: 'Fixed price' })
-  expect(fixed).toHaveValue('1')
+  expect(fixed).toHaveValue('2')
   fireEvent.change(fixed, { target: { value: '7' } })
-  expect(await commit(editor.ref)).toMatchObject({ price: '14' })
+  expect(await commit(editor.ref)).toMatchObject({ price: '7' })
 })
 
-it.each([0, -1, Infinity, Number.NaN, undefined])(
-  'disables site currency and falls back to USD for invalid rate %s',
-  async (rate) => {
+it('offers site currency directly without exchange rate', async () => {
+  {
     usePricingPreferencesStore.setState({ currency: 'site' })
     useSystemConfigStore.getState().setConfig({
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
         baseCurrencySymbol: '¥',
-        billingRate: rate as number,
       },
     })
     renderEditor()
     expect(screen.getByRole('textbox', { name: 'Input price' })).toHaveValue(
       '1'
     )
-    expect(
-      screen.getByText(
-        'The site exchange rate is invalid. Prices are shown in USD.'
-      )
-    ).toBeVisible()
     await userEvent.click(
       screen.getByRole('combobox', { name: 'Pricing currency' })
     )
     expect(
       await screen.findByRole('option', { name: 'Site currency (¥)' })
-    ).toHaveAttribute('aria-disabled', 'true')
+    ).not.toHaveAttribute('aria-disabled', 'true')
   }
-)
+})
 
 it('offers only USD when the site uses USD', async () => {
     usePricingPreferencesStore.setState({ currency: 'site' })
@@ -769,25 +759,18 @@ it('offers only USD when the site uses USD', async () => {
   }
 )
 
-it('blocks a non-finite conversion and allows saving after the amount is corrected', async () => {
+it('saves site currency amounts directly without conversion', async () => {
   useSystemConfigStore.getState().setConfig({
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
       baseCurrencySymbol: '¥',
-      billingRate: 1e-308,
     },
   })
   const editor = renderEditor({ price: '1', billingMode: 'per-request' })
   await selectCurrency('Site currency (¥)')
   const fixed = screen.getByRole('textbox', { name: 'Fixed price' })
   fireEvent.change(fixed, { target: { value: '14' } })
-  expect(fixed).toHaveAttribute('aria-invalid', 'true')
-  expect(await commit(editor.ref)).toBeNull()
-  expect(
-    screen.getByText(
-      'The converted price must be a finite, non-negative number.'
-    )
-  ).toBeVisible()
+  expect(await commit(editor.ref)).toMatchObject({ price: '14' })
   fireEvent.change(fixed, { target: { value: '0' } })
   expect(await commit(editor.ref)).toMatchObject({ price: '0' })
 })
@@ -804,11 +787,11 @@ it('converts tier price coefficients but leaves token thresholds and rule multip
   await selectCurrency('Site currency (¥)')
   expect(await commit(editor.ref)).toEqual(before)
   const inputs = screen.getAllByRole('textbox', { name: 'Input price' })
-  expect(inputs[0]).toHaveValue('14')
+  expect(inputs[0]).toHaveValue('2')
   fireEvent.change(inputs[0], { target: { value: '21' } })
   const saved = await commit(editor.ref)
   const config = tryParseVisualConfig(saved?.billingExpr ?? '')
-  expect(config?.tiers[0].input_unit_cost).toBe(3)
+  expect(config?.tiers[0].input_unit_cost).toBe(21)
   expect(config?.tiers[0].conditions).toEqual([
     { var: 'len', op: '<=', value: 200000 },
   ])
@@ -905,10 +888,10 @@ it('converts task base charges and second, token and credit prices, including wh
   const saved = await commit(editor.ref)
   const config = tryParseTaskVisualConfig(saved?.billingExpr ?? '', schema)
   expect(config?.tiers[0]).toMatchObject({
-    constant: 1,
-    unitPrices: { seconds: 2, tokens: 10, credits: 0.1 },
+    constant: 7,
+    unitPrices: { seconds: 14, tokens: 70, credits: 0.7 },
   })
-  expect(config?.tiers[1].unitPrices.seconds).toBe(2)
+  expect(config?.tiers[1].unitPrices.seconds).toBe(14)
   expect(saved?.billingExpr).toContain('/ 1000000')
   await selectCurrency('US dollar (USD)')
   expect(await commit(editor.ref)).toEqual(saved)
@@ -933,7 +916,7 @@ it('converts task unit prices without enum tiers and updates the monetary previe
     target: { value: '7' },
   })
   expect(await commit(editor.ref)).toMatchObject({
-    billingExpr: 'tier("base", 1 + u("seconds") * 2)',
+    billingExpr: 'tier("base", 7 + u("seconds") * 14)',
   })
   expect(screen.getByText(/= ¥77$/)).toBeVisible()
 })
@@ -960,7 +943,7 @@ it('shows the estimated token cost in the selected currency while token quantiti
   expect(screen.getByText('Estimated cost: $2')).toBeVisible()
   await selectCurrency('Site currency (¥)')
   expect(tokens).toHaveValue(1000000)
-  expect(screen.getByText('Estimated cost: ¥14')).toBeVisible()
+  expect(screen.getByText('Estimated cost: ¥2')).toBeVisible()
 })
 
 it('keeps an empty per-request amount empty when currencies change', async () => {
@@ -1010,7 +993,7 @@ it('clears an invalid amount draft when pricing is reloaded with the same saved 
   })
   expect(await commit(editor.ref)).toBeNull()
   editor.reload({ ...saved })
-  expect(screen.getByRole('textbox', { name: 'Fixed price' })).toHaveValue('7')
+  expect(screen.getByRole('textbox', { name: 'Fixed price' })).toHaveValue('1')
   expect(await commit(editor.ref)).toMatchObject({ price: '1' })
 })
 

@@ -33,7 +33,7 @@ import (
 // the real reservation, settlement and log paths with the same billing cases.
 // legacyQuotaUnitsToMoneyForTest converts historical quota-unit expectations to
 // base money for assertions (money = units / 500000, 8dp). Historical migration
-// one-time helper: new code must use USD * BillingRate * GroupRatio directly.
+// one-time helper: new code must use USD * GroupRatio directly.
 
 func getWantMoneyForFixedPrice(t *testing.T, want int, wantMoney string) decimal.Decimal {
 	t.Helper()
@@ -199,7 +199,7 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 			require.Nil(t, moneyClamp)
 			reservation := reservationMoney
 			require.NoError(t, err)
-			snapshot := &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), BillingRate: 1, GroupRatio: group, EstimatedTier: trace.MatchedTier, EstimatedBillingUnit: trace.BillingUnit, EstimatedFixedPrice: trace.FixedPrice, EstimatedMoneyAfterGroup: reservation}
+			snapshot := &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), GroupRatio: group, EstimatedTier: trace.MatchedTier, EstimatedBillingUnit: trace.BillingUnit, EstimatedFixedPrice: trace.FixedPrice, EstimatedMoneyAfterGroup: reservation}
 			snapshot.EstimatedImageCount = trace.ImageCount
 			info := &relaycommon.RelayInfo{UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id}, OriginModelName: "fixed-test", UsingGroup: "default", UserGroup: "default", UserSetting: dto.UserSetting{BillingPreference: "wallet_only"}, ForcePreConsume: true, StartTime: time.Now(), IsStream: tc.stream, RelayFormat: types.RelayFormatOpenAI, PriceData: hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: group}}, TieredBillingSnapshot: snapshot, BillingRequestInput: request}
 			info.SetEstimatePromptTokens(tc.estimate)
@@ -324,7 +324,7 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 			require.NoError(t, db.First(&user, user.Id).Error)
 			require.NoError(t, db.First(&token, token.Id).Error)
 			wantMoney := getWantMoneyForFixedPrice(t, tc.want, tc.wantMoney)
-			// Single-track: money = USD * rate * group (8dp). SQLite stores decimals
+			// Single-track: money = USD * group (8dp). SQLite stores decimals
 			// as float, so assert with 1e-9 tolerance for determinism.
 			assert.InDelta(t, quotaMoney.Sub(wantMoney).InexactFloat64(), user.Quota.InexactFloat64(), 1e-9, "user quota = %s", user.Quota)
 			assert.InDelta(t, startingMoney.Sub(wantMoney).InexactFloat64(), token.RemainQuota.InexactFloat64(), 1e-9, "token remain = %s", token.RemainQuota)
@@ -1262,7 +1262,6 @@ func TestTryTieredSettleRecordsClampOnOverflow(t *testing.T) {
 			ExprString:   exprStr,
 			ExprHash:     billingexpr.ExprHashString(exprStr),
 			GroupRatio:   1,
-			BillingRate: 1,
 		},
 	}
 
@@ -1286,7 +1285,6 @@ func TestTryTieredSettleNoClampInRange(t *testing.T) {
 			ExprString:   exprStr,
 			ExprHash:     billingexpr.ExprHashString(exprStr),
 			GroupRatio:   1,
-			BillingRate: 1,
 		},
 	}
 

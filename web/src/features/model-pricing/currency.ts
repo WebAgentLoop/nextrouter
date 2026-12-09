@@ -35,15 +35,9 @@ export function getSitePricingCurrency(
   config: CurrencyConfig
 ): PricingCurrency | null {
   const baseSymbol = config.baseCurrencySymbol?.trim() || '$'
-  const billingRate =
-    typeof config.billingRate === 'number'
-      ? config.billingRate
-      : Number.NaN
-  // Phase 4b: ledger base money only; no CNY/CUSTOM/TOKENS branches.
-  // Invalid rates (non-finite or <=0) are returned as-is so `isValidPricingCurrency`
-  // rejects them and callers block conversion.
-  if (baseSymbol === '$' && billingRate === 1) return null
-  return { label: baseSymbol, symbol: baseSymbol, exchangeRate: billingRate }
+  // Base money equals USD; no billing-rate conversion.
+  if (baseSymbol === '$') return null
+  return { label: baseSymbol, symbol: baseSymbol, exchangeRate: 1 }
 }
 
 export function isValidPricingCurrency(

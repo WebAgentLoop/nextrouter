@@ -199,9 +199,10 @@ function applyRechargeRate(
   price: number,
   showWithRecharge: boolean,
   priceRate: number,
-  /** @deprecated Retained for call-site compatibility; ignored — base money displays directly without a second conversion. */
+  /** Retained for call-site compatibility; ignored — base money displays directly. */
   _usdExchangeRate = 1
 ): number {
+  void _usdExchangeRate
   if (!showWithRecharge) return price
   if (!Number.isFinite(priceRate) || priceRate <= 0) return price
   return price * priceRate
@@ -214,6 +215,7 @@ export function formatDynamicUnitPrice(
   const groupRatio = options.groupRatioMultiplier ?? 1
   const priceRate = options.priceRate ?? 1
   const usdExchangeRate = options.usdExchangeRate ?? 1
+  void usdExchangeRate
   const priceUSD =
     (valuePerMillionTokens * groupRatio) /
     TOKEN_UNIT_DIVISORS[options.tokenUnit]
@@ -239,6 +241,7 @@ export function formatTaskUsageUnitPrice(
   const groupRatio = options.groupRatioMultiplier ?? 1
   const priceRate = options.priceRate ?? 1
   const usdExchangeRate = options.usdExchangeRate ?? 1
+  void usdExchangeRate
   const priceUSD = valuePerUnit * groupRatio
   const displayPrice = applyRechargeRate(
     priceUSD,

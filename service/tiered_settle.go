@@ -1,7 +1,6 @@
 package service
 
 import (
-	"math"
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
@@ -175,15 +174,6 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 		AI:    ai,
 		AO:    ao,
 	}
-}
-
-// effectiveTieredRate normalizes a snapshot-carried USD -> base-currency
-// multiplier, falling back to 1 for legacy snapshots that predate it.
-func effectiveTieredRate(rate float64) float64 {
-	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
-		return 1
-	}
-	return rate
 }
 
 func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.BillingSnapshot, error) {

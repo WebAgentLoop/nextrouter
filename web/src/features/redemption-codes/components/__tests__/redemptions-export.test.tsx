@@ -185,7 +185,6 @@ test('successful batch creation opens export with returned codes and the configu
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
       baseCurrencySymbol: '¥',
-      billingRate: 7.2,
     },
   })
   vi.spyOn(api, 'post').mockResolvedValue({

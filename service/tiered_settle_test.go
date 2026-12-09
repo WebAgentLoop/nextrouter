@@ -31,15 +31,12 @@ const cacheExpr = `tier("default", p * 2 + c * 10 + cr * 0.2 + cc * 2.5 + cc1h *
 // Expression with request probes
 const probeExpr = `param("service_tier") == "fast" ? tier("fast", p * 4 + c * 20) : tier("normal", p * 2 + c * 10)`
 
-const testBillingRate = 1.0 // USD->base rate; money = USD * rate * group (8dp)
-
 func makeSnapshot(expr string, groupRatio float64, estPrompt, estCompletion int) *billingexpr.BillingSnapshot {
 	return &billingexpr.BillingSnapshot{
 		BillingMode:               "tiered_expr",
 		ExprString:                expr,
 		ExprHash:                  billingexpr.ExprHashString(expr),
 		GroupRatio:                groupRatio,
-		BillingRate:               testBillingRate,
 		EstimatedPromptTokens:     estPrompt,
 		EstimatedCompletionTokens: estCompletion,
 	}
@@ -48,7 +45,7 @@ func makeSnapshot(expr string, groupRatio float64, estPrompt, estCompletion int)
 func makeRelayInfo(expr string, groupRatio float64, estPrompt, estCompletion int) *relaycommon.RelayInfo {
 	snap := makeSnapshot(expr, groupRatio, estPrompt, estCompletion)
 	cost, trace, _ := billingexpr.RunExpr(expr, billingexpr.TokenParams{P: float64(estPrompt), C: float64(estCompletion)})
-	moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Div(decimal.NewFromInt(1_000_000)).Mul(decimal.NewFromFloat(testBillingRate)))
+	moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Div(decimal.NewFromInt(1_000_000)))
 	if moneyClamp != nil {
 		panic(moneyClamp)
 	}
@@ -79,8 +76,7 @@ func TestTryTieredSettleUsesFrozenRequestInput(t *testing.T) {
 			GroupRatio:                1.0,
 			EstimatedPromptTokens:     100,
 			EstimatedCompletionTokens: 0,
-			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.0001"),
-			BillingRate:               testBillingRate,
+			EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.0001"),
 		},
 		BillingRequestInput: &billingexpr.RequestInput{
 			Body: []byte(`{"service_tier":"fast"}`),
@@ -363,8 +359,7 @@ func TestPrepareTieredBillingForSelectedGroupUpdatesReservation(t *testing.T) {
 			ExprHash:                  billingexpr.ExprHashString(expr),
 			GroupRatio:                0.10,
 			EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
-			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.1"),
-			BillingRate:               testBillingRate,
+			EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.1"),
 		},
 		PriceData: types.PriceData{
 			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.20},
@@ -401,7 +396,6 @@ func TestPrepareTieredBillingForSelectedGroupStartsBillingAfterFreeGroup(t *test
 			ExprHash:                  billingexpr.ExprHashString(`tier("base", p)`),
 			GroupRatio:                0,
 			EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
-			BillingRate:               testBillingRate,
 		},
 		PriceData: types.PriceData{
 			FreeModel:      true,
@@ -435,8 +429,7 @@ func TestPrepareTieredBillingForSelectedGroupPaidToFreeKeepsFreeModelFalse(t *te
 			ExprHash:                  billingexpr.ExprHashString(expr),
 			GroupRatio:                0.10,
 			EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
-			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.1"),
-			BillingRate:               testBillingRate,
+			EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.1"),
 		},
 		PriceData: types.PriceData{
 			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0},
@@ -473,8 +466,7 @@ func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t
 			ExprHash:                  billingexpr.ExprHashString(`tier("base", p)`),
 			GroupRatio:                0.10,
 			EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
-			EstimatedMoneyAfterGroup: decimal.RequireFromString("0.1"),
-			BillingRate:               testBillingRate,
+			EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.1"),
 		},
 		PriceData: types.PriceData{
 			GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 0.20},
@@ -552,8 +544,7 @@ func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {
 					ExprHash:                  billingexpr.ExprHashString(expr),
 					GroupRatio:                0.10,
 					EstimatedMoneyBeforeGroup: decimal.RequireFromString("1"),
-					EstimatedMoneyAfterGroup: decimal.RequireFromString("0.1"),
-					BillingRate:               testBillingRate,
+					EstimatedMoneyAfterGroup:  decimal.RequireFromString("0.1"),
 				},
 				PriceData: types.PriceData{
 					GroupRatioInfo: types.GroupRatioInfo{GroupRatio: tt.finalGroupRatio},
@@ -682,7 +673,7 @@ func tieredMoney(exprStr string, usage *dto.Usage, isClaudeSemantic bool, groupR
 	usedVars := billingexpr.UsedVars(exprStr)
 	params := BuildTieredTokenParams(usage, isClaudeSemantic, usedVars)
 	cost, _, _ := billingexpr.RunExpr(exprStr, params)
-	money, clamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Div(decimal.NewFromInt(1_000_000)).Mul(decimal.NewFromFloat(testBillingRate)).Mul(decimal.NewFromFloat(groupRatio)))
+	money, clamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Div(decimal.NewFromInt(1_000_000)).Mul(decimal.NewFromFloat(groupRatio)))
 	if clamp != nil {
 		panic(clamp)
 	}
@@ -691,7 +682,7 @@ func tieredMoney(exprStr string, usage *dto.Usage, isClaudeSemantic bool, groupR
 
 func tieredQuota(exprStr string, usage *dto.Usage, isClaudeSemantic bool, groupRatio float64) float64 {
 	// Historical migration one-time helper: quota units for token-normalization parity.
-	// New code uses tieredMoney (USD * rate * group, 8dp).
+	// New code uses tieredMoney (USD * group, 8dp).
 	money := tieredMoney(exprStr, usage, isClaudeSemantic, groupRatio)
 	f, _ := money.Mul(decimal.NewFromInt(500000)).Float64()
 	return f
@@ -782,7 +773,7 @@ func TestBuildTieredTokenParams_GPT_WithImage(t *testing.T) {
 }
 
 func TestImageCacheBilling(t *testing.T) {
-	// Single-track: money = USD * BillingRate * GroupRatio (8dp, deterministic table).
+	// Single-track: money = USD * GroupRatio (8dp, deterministic table).
 	const expression = `tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)`
 	for _, tc := range []struct {
 		name              string

@@ -117,7 +117,7 @@ Voir [Licence](#-licence) et [`NOTICE`](./NOTICE) pour les conditions complètes
 <!-- FORK-DELTA: NextRouter changes vs upstream QuantumNous/new-api.
      Update after merging any fork-only branch.
      Completeness check: git log --oneline --no-merges upstream/main..HEAD
-     Last verified: 2026-12-07 -->
+     Last verified: 2026-12-09 -->
 
 ## ✨ Les nouveautés de NextRouter
 
@@ -165,6 +165,7 @@ Un nouveau module de barre latérale **Agent** (`/agent`, à activer sous *Profi
 
 - Correction de l'affichage du montant du portefeuille pour le mode de devise personnalisée (CUSTOM) et le fournisseur de paiement Waffo Pancake.
 - Grand livre à voie unique en devise de base (`decimal(24,8)`) avec symbole personnalisable — facturation, soldes et journaux soldés en monnaie de base, rupture complète avec les unités de quota en amont.
+- Suppression totale du multiplicateur `BillingRate` — la monnaie de base égale les montants USD (`money = quota / legacy QuotaPerUnit`), seul le symbole est personnalisable.
 
 ### 📦 Versions et déploiement
 

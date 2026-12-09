@@ -73,7 +73,6 @@ func GetStatus(c *gin.Context) {
 		"turnstile_check":             common.TurnstileCheckEnabled,
 		"turnstile_site_key":          common.TurnstileSiteKey,
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
-		"quota_per_unit":              operation_setting.GetBillingRate(),
 		// 兼容旧前端：保留 display_in_currency，同时提供新的 quota_display_type
 		"display_in_currency":           operation_setting.IsCurrencyDisplay(),
 		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
@@ -101,8 +100,6 @@ func GetStatus(c *gin.Context) {
 		"stripe_unit_price": setting.StripeUnitPrice,
 		// Base-currency ledger (new): amounts are stored/displayed as base money.
 		"base_currency_symbol": operation_setting.GetBaseCurrencySymbol(),
-		"billing_rate":         operation_setting.GetBillingRate(),
-		"money":                operation_setting.GetBillingRate(),
 
 		// 面板启用开关
 		"api_info_enabled":      cs.ApiInfoEnabled,

@@ -63,9 +63,6 @@ const createPricingSchema = (t: (key: string) => string) =>
     DisplayTokenStatEnabled: z.boolean(),
     general_setting: z.object({
       base_currency_symbol: z.string().min(1, t('Base currency symbol is required')).max(8),
-      billing_rate: z.coerce
-        .number()
-        .min(0.0001, t('Exchange rate must be greater than 0')),
     }),
   })
 
@@ -136,7 +133,7 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
                 {t('Legacy display modes are frozen and read-only')}
               </p>
               <p className='text-muted-foreground'>
-                {t('Only base currency symbol and billing rate affect display')}
+                {t('Only base currency symbol affects display')}
               </p>
             </div>
 
@@ -166,37 +163,7 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
                   </FormItem>
                 )}
               />
-              <FormField
-                control={form.control}
-                name='general_setting.billing_rate'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Billing Rate')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        step='0.01'
-                        value={field.value ?? ''}
-                        onChange={(e) =>
-                          field.onChange(
-                            e.target.value === ''
-                              ? undefined
-                              : e.target.valueAsNumber
-                          )
-                        }
-                        name={field.name}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                        placeholder={t('e.g. 7 means 1 USD = 7 base units')}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t('USD to base currency multiplier for billing')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+
             </div>
             <p className='text-muted-foreground text-xs'>
               {t('Stored amounts never change when display settings change')}

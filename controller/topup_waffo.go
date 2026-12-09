@@ -87,13 +87,13 @@ func formatWaffoAmount(amount float64, currency string) string {
 // getWaffoPayMoney converts the user-facing display amount to the fiat charge
 // for Waffo payment. Fiat pricing: pay = display * WaffoUnitPrice *
 // topupGroupRatio * discount (8dp for storage). WaffoUnitPrice is
-// fiat/display (NOT base money, NOT BillingRate); gateway scales differ,
+// fiat/display (NOT base money); gateway scales differ,
 // do not mix them. Waffo only accepts USD, single-track ledger,
 // no quota-unit bridge.
 func getWaffoPayMoney(amount float64, group string) float64 {
 	// Fiat pricing: pay = display * unit price * ratio * discount. The result
 	// is the fiat actually charged (stored in TopUp.Money); settlement credits
-	// base money as Amount * frozen BillingRate snapshot.
+	// base money as Amount (base == USD).
 	originalAmount := amount
 	topupGroupRatio := common.GetTopupGroupRatio(group)
 	if topupGroupRatio == 0 {
@@ -231,8 +231,8 @@ func RequestWaffoPay(c *gin.Context) {
 
 	// Token 模式下归一化 Amount（存等价美元数量）
 	// Single-track: Amount is display USD (display-unit count); Money below is
-	// the fiat actually charged. Settlement credits Amount * frozen BillingRate
-	// snapshot (see creditedTopUpMoney), never the live rate.
+	// the fiat actually charged (gateway fiat equals base). Settlement credits
+	// Amount directly (see creditedTopUpMoney).
 	amount := req.Amount
 
 	// 创建本地订单
@@ -242,7 +242,6 @@ func RequestWaffoPay(c *gin.Context) {
 		UserId:          id,
 		Amount:          decimal.NewFromInt(amount),
 		Money:           decimal.NewFromFloat(payMoney),
-		BillingRate:     operation_setting.GetBillingRate(),
 		TradeNo:         merchantOrderId,
 		PaymentMethod:   model.PaymentMethodWaffo,
 		PaymentProvider: model.PaymentProviderWaffo,

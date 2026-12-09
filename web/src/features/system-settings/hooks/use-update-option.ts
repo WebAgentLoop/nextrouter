@@ -38,7 +38,6 @@ const STATUS_RELATED_KEYS = new Set([
   'log_setting.max_range_days',
   'DisplayTokenStatEnabled',
   'general_setting.base_currency_symbol',
-  'general_setting.billing_rate',
   'oidc.display_name',
   'ServerAddress',
   'passkey.enabled',

@@ -40,7 +40,6 @@ const defaultBillingSettings: BillingSettings = {
   'general_setting.custom_currency_symbol': '¤',
   'general_setting.custom_currency_exchange_rate': 1,
   'general_setting.base_currency_symbol': '$',
-  'general_setting.billing_rate': 1,
   DisplayTokenStatEnabled: true,
   ModelPrice: '',
   ModelRatio: '',

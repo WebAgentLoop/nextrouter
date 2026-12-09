@@ -346,8 +346,8 @@ func (s *BillingSession) shouldTrust(c *gin.Context) bool {
 		return false
 	}
 
-	// 单轨本位币：免预扣门槛已是本位币金额，直接比较，不再 *BillingRate。
-	// 历史 USD 存量在启动迁移中已按 BillingRate 快照换算为本位币。
+	// 单轨本位币：免预扣门槛已是本位币金额，直接比较。
+	// 历史 USD 存量在启动迁移中已换算为本位币。
 	trustMoney, _ := common.MoneyFromDecimalChecked(decimal.NewFromFloat(operation_setting.GetQuotaSetting().TrustQuotaUSD))
 	if trustMoney.LessThanOrEqual(decimal.Zero) {
 		return false

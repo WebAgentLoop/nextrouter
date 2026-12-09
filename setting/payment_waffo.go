@@ -20,7 +20,7 @@ var (
 	WaffoSubscriptionReturnUrl string
 	WaffoCurrency              string
 	// WaffoUnitPrice is the fiat/display unit price (per display unit), NOT
-	// base money and NOT BillingRate. Each gateway keeps its own unit-price
+	// base money. Each gateway keeps its own unit-price
 	// scale; do not mix them or treat any UnitPrice as base.
 	WaffoUnitPrice float64 = 1.0
 	// WaffoMinTopUp is a display-unit count threshold, NOT base money.

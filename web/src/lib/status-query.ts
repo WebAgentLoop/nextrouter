@@ -46,16 +46,6 @@ export const STATUS_STORAGE_KEY = 'status'
 /** Status payload shape — loose on purpose; the backend map is open-ended. */
 export type StatusData = Record<string, unknown>
 
-/** Coerce a status field to a number, keeping `fallback` for unusable values. */
-function toNumber(value: unknown, fallback: number): number {
-  if (typeof value === 'number' && !Number.isNaN(value)) return value
-  if (typeof value === 'string') {
-    const parsed = Number(value)
-    if (!Number.isNaN(parsed)) return parsed
-  }
-  return fallback
-}
-
 function toSymbol(value: unknown, fallback: string): string {
   if (typeof value === 'string') {
     const trimmed = value.trim()
@@ -68,14 +58,10 @@ function defaultBaseSymbol(): string {
   return DEFAULT_CURRENCY_CONFIG.baseCurrencySymbol ?? '$'
 }
 
-function defaultBillingRate(): number {
-  return DEFAULT_CURRENCY_CONFIG.billingRate ?? 1
-}
-
 /**
  * Map `/api/status` response data to our persisted system config structure.
- * Phase 4b: base money only (`base_currency_symbol`, `billing_rate`, `money`).
- * Legacy quota-display keys (`quota_per_unit`, `display_in_currency`,
+ * Base money only (`base_currency_symbol`).
+ * Legacy keys (`billing_rate`, `money`, `quota_per_unit`, `display_in_currency`,
  * `quota_display_type`, `usd_exchange_rate`, `custom_currency_*`) are ignored.
  */
 export function mapStatusDataToConfig(
@@ -87,11 +73,6 @@ export function mapStatusDataToConfig(
     baseCurrencySymbol: toSymbol(
       data.base_currency_symbol,
       defaultBaseSymbol()
-    ),
-    billingRate: toNumber(data.billing_rate, defaultBillingRate()),
-    money: toNumber(
-      data.money,
-      toNumber(data.billing_rate, defaultBillingRate())
     ),
   }
 

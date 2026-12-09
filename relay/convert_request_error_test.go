@@ -142,7 +142,7 @@ func TestImageRequestReservesFinalQuantityBeforeUpstream(t *testing.T) {
 			}
 			if tc.tiered {
 				expr := `tier("image", fixed(0.04)) * image_count`
-				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), GroupRatio: 1, BillingRate: 1, EstimatedImageCount: common.GetPointer(1), EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.04"), EstimatedMoneyAfterGroup: decimal.RequireFromString("0.04")}
+				info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: expr, ExprHash: billingexpr.ExprHashString(expr), GroupRatio: 1, EstimatedImageCount: common.GetPointer(1), EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.04"), EstimatedMoneyAfterGroup: decimal.RequireFromString("0.04")}
 				info.BillingRequestInput = &billingexpr.RequestInput{Body: []byte(tc.body), ImageCount: common.GetPointer(1)}
 				info.PriceData.UsePrice = false
 			}

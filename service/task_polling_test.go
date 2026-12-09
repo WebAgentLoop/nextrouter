@@ -350,7 +350,6 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 				ExprString:       expression,
 				ExprHash:         billingexpr.ExprHashString(expression),
 				GroupRatio:       1,
-				BillingRate: 1,
 				ExprVersion:      1,
 				TaskUsageBilling: true,
 			}
@@ -415,7 +414,6 @@ func TestUpdateBatchTasksRefundsFailedTieredTask(t *testing.T) {
 		ExprString:       expression,
 		ExprHash:         billingexpr.ExprHashString(expression),
 		GroupRatio:       1,
-		BillingRate: 1,
 		ExprVersion:      1,
 		TaskUsageBilling: true,
 		UsageFacts:       map[string]any{"units": float64(5)},

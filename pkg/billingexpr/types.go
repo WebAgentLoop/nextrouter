@@ -73,8 +73,7 @@ type BillingSnapshot struct {
 	EstimatedPromptTokens     int     `json:"estimated_prompt_tokens"`
 	EstimatedCompletionTokens int     `json:"estimated_completion_tokens"`
 	PreConsumeMultiplier      float64 `json:"pre_consume_multiplier,omitempty"` // Reservation only; zero in older snapshots means 1.
-	// Single-track: base money only (money = USD * BillingRate * GroupRatio, 8dp).
-	BillingRate               float64         `json:"billing_rate,omitempty"`
+	// Single-track: base money only (money = USD * GroupRatio, 8dp).
 	EstimatedMoneyBeforeGroup decimal.Decimal `json:"estimated_money_before_group,omitempty"`
 	EstimatedMoneyAfterGroup  decimal.Decimal `json:"estimated_money_after_group,omitempty"`
 	EstimatedTier             string          `json:"estimated_tier"`
@@ -94,7 +93,7 @@ type TieredResult struct {
 	ImageCount    *int         `json:"image_count,omitempty"`
 	BillingUnit   BillingUnit  `json:"billing_unit"`
 	FixedPrice    *float64     `json:"fixed_price,omitempty"`
-	// Single-track: base money only (money = USD * BillingRate * GroupRatio, 8dp).
+	// Single-track: base money only (money = USD * GroupRatio, 8dp).
 	ActualMoneyBeforeGroup decimal.Decimal    `json:"actual_money_before_group,omitempty"`
 	ActualMoneyAfterGroup  decimal.Decimal    `json:"actual_money_after_group,omitempty"`
 	MatchedTier            string             `json:"matched_tier"`

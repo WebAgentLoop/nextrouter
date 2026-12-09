@@ -120,12 +120,10 @@ export interface SystemStatus {
     email_verification?: boolean
     self_use_mode_enabled?: boolean
     display_token_stat_enabled?: boolean
-    // Phase 4b: base money only. Legacy quota-display keys
-    // (`display_in_currency`, `quota_per_unit`, `quota_display_type`,
-    // `usd_exchange_rate`, `custom_currency_*`) are ignored when present.
+    // Base money only. Legacy keys (`display_in_currency`, `quota_per_unit`,
+    // `quota_display_type`, `usd_exchange_rate`, `custom_currency_*`,
+    // `billing_rate`, `money`) are ignored when present.
     base_currency_symbol?: string
-    billing_rate?: number
-    money?: number
     demo_site_enabled?: boolean
     user_agreement_enabled?: boolean
     privacy_policy_enabled?: boolean
@@ -168,10 +166,8 @@ export interface SystemStatus {
   email_verification?: boolean
   self_use_mode_enabled?: boolean
   display_token_stat_enabled?: boolean
-  // Phase 4b: base money only; legacy quota-display keys ignored.
+  // Base money only; legacy keys ignored.
   base_currency_symbol?: string
-  billing_rate?: number
-  money?: number
   demo_site_enabled?: boolean
   user_agreement_enabled?: boolean
   privacy_policy_enabled?: boolean

@@ -59,7 +59,6 @@ type RenderedDrawer = {
 }
 type CurrencyFixture = {
   baseCurrencySymbol?: string
-  billingRate?: number
 }
 
 const apiClient = api as unknown as MockableApi
@@ -112,13 +111,11 @@ async function renderDrawer(
   currentRow: Redemption,
   currency: CurrencyFixture = {
     baseCurrencySymbol: '$',
-    billingRate: 1,
   }
 ): Promise<void> {
   useSystemConfigStore.getState().setConfig({
     currency: {
       baseCurrencySymbol: currency.baseCurrencySymbol ?? '$',
-      billingRate: currency.billingRate ?? 1,
     },
   })
 
@@ -192,7 +189,6 @@ describe('redemption drawer', () => {
 
     await renderDrawer(original, {
       baseCurrencySymbol: '$',
-      billingRate: 1,
     })
     await waitForLoadedForm()
 

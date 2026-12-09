@@ -2,21 +2,10 @@ package billingexpr
 
 import (
 	"fmt"
-	"math"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
 )
-
-// effectiveRate normalizes a snapshot-carried USD -> base-currency
-// multiplier, falling back to 1 for legacy snapshots that predate the
-// BillingRate field.
-func effectiveRate(rate float64) float64 {
-	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
-		return 1
-	}
-	return rate
-}
 
 // usdFromCost converts raw expression output to USD. Task expressions return
 // USD directly; ordinary expressions return USD * 1M (i.e. $/1M-tokens
@@ -44,12 +33,11 @@ func ComputeTieredQuotaWithRequest(snap *BillingSnapshot, params TokenParams, re
 	}
 
 	// Single-track: settle money only.
-	// money = USD * BillingRate * GroupRatio (8dp), fail-fast on saturation.
-	rate := effectiveRate(snap.BillingRate)
+	// money = USD * GroupRatio (8dp), fail-fast on saturation.
 	group := decimal.NewFromFloat(snap.GroupRatio)
 	usd := usdFromCost(cost, snap)
-	moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(usd.Mul(decimal.NewFromFloat(rate)))
-	moneyAfter, moneyAfterClamp := common.MoneyFromDecimalChecked(usd.Mul(decimal.NewFromFloat(rate)).Mul(group))
+	moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(usd)
+	moneyAfter, moneyAfterClamp := common.MoneyFromDecimalChecked(usd.Mul(group))
 	if moneyClamp == nil {
 		moneyClamp = moneyAfterClamp
 	}

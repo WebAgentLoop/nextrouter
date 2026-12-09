@@ -27,7 +27,6 @@ import (
 	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -316,21 +315,20 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
 		groupRatioInfo := helper.HandleGroupRatio(c, info)
-		// Single-track: money = USD(cost) * BillingRate * GroupRatio (8dp).
+		// Single-track: money = USD(cost) * GroupRatio (8dp).
 		// Task expressions return USD directly.
-		rate := operation_setting.GetBillingRate()
-		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
+		money, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Mul(decimal.NewFromFloat(groupRatioInfo.GroupRatio)))
 		noteTaskMoneyClamp(info, moneyClamp)
 		if moneyClamp != nil {
 			return nil, service.TaskErrorWrapper(moneyClamp, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
-		moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost).Mul(decimal.NewFromFloat(rate)))
+		moneyBefore, moneyClamp := common.MoneyFromDecimalChecked(decimal.NewFromFloat(cost))
 		noteTaskMoneyClamp(info, moneyClamp)
 		if moneyClamp != nil {
 			return nil, service.TaskErrorWrapper(moneyClamp, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
-		priceData = types.PriceData{MoneyAmount: money, MoneyToPreConsume: money, GroupRatioInfo: groupRatioInfo, BillingRate: rate}
-		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedMoneyBeforeGroup: moneyBefore, EstimatedMoneyAfterGroup: money, EstimatedTier: trace.MatchedTier, ExprVersion: billingexpr.ExprVersion(exprStr), BillingRate: rate, TaskUsageBilling: true, UsageFacts: facts}
+		priceData = types.PriceData{MoneyAmount: money, MoneyToPreConsume: money, GroupRatioInfo: groupRatioInfo}
+		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedMoneyBeforeGroup: moneyBefore, EstimatedMoneyAfterGroup: money, EstimatedTier: trace.MatchedTier, ExprVersion: billingexpr.ExprVersion(exprStr), TaskUsageBilling: true, UsageFacts: facts}
 	} else {
 		priceData, err = helper.ModelPriceHelperPerCall(c, info)
 		if err == nil && relaysModel && !priceData.UsePrice {

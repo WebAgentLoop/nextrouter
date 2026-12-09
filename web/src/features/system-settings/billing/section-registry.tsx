@@ -91,7 +91,6 @@ const BILLING_SECTIONS = [
           general_setting: {
             base_currency_symbol:
               settings['general_setting.base_currency_symbol'] ?? '$',
-            billing_rate: settings['general_setting.billing_rate'] ?? 1,
           },
         }}
       />

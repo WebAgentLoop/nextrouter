@@ -15,8 +15,8 @@ var EpayId = ""
 var EpayKey = ""
 
 // Price is the Epay fiat unit price (e.g. CNY per display unit), NOT base
-// money and NOT BillingRate. Real charge = display Amount * Price *
-// topupGroupRatio * discount; settlement credits Amount * BillingRate snapshot.
+// money. Real charge = display Amount * Price *
+// topupGroupRatio * discount; settlement credits Amount directly.
 // Display Amount (see MinTopUp) stays in fiat/display units here.
 var Price = 7.3
 
@@ -25,7 +25,7 @@ var Price = 7.3
 var MinTopUp = 1
 
 // USDExchangeRate is a legacy leftover; do NOT use for new ledger code.
-// Use operation_setting.GetBillingRate() (USD -> base) instead.
+// Base money equals USD (1 base = $1 cost).
 var USDExchangeRate = 7.3
 
 var PayMethods = []map[string]string{

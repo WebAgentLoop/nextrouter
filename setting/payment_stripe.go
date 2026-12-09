@@ -5,7 +5,7 @@ var StripeWebhookSecret = ""
 var StripePriceId = ""
 
 // StripeUnitPrice is the fiat/display unit price for Stripe checkout
-// (per display unit), NOT base money and NOT BillingRate. Each gateway keeps
+// (per display unit), NOT base money. Each gateway keeps
 // its own unit-price scale; do not mix them or treat any UnitPrice as base.
 var StripeUnitPrice = 8.0
 

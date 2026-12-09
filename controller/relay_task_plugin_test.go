@@ -597,7 +597,7 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 				_, _ = w.Write(encoded)
 			}))
 			defer server.Close()
-			// Single-track money-only: money = USD * BillingRate * GroupRatio, 8dp.
+			// Single-track money-only: money = USD * GroupRatio, 8dp.
 			// Historical quota units / 500000 = money (Rate=1, Group=1).
 			// initial 20 money, want = count * 0.01 money.
 			initialMoney := decimal.RequireFromString("20")

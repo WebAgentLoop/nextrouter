@@ -218,7 +218,6 @@ it('keeps small custom-currency amounts exact and shows full values in the detai
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
       baseCurrencySymbol: '🐱',
-      billingRate: 1,
     },
   })
   renderQuota({ ...key, remain_quota: 0.0038, used_quota: 0.0022 })

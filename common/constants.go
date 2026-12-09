@@ -147,7 +147,7 @@ var QuotaRemindEnabled = true
 // QuotaRemindThreshold is the low-balance reminder threshold in base money
 // (decimal 8dp). Fresh installs default to 0.002 base (the monetary value of
 // the historical 1000 quota units at rate 1); legacy DB rows are migrated via
-// migrateQuotaOptionsToBaseMoney (quota/500000*BillingRate).
+// migrateQuotaOptionsToBaseMoney (quota/legacyUnits).
 var QuotaRemindThreshold = decimal.NewFromFloat(0.002)
 
 var RetryTimes = 0

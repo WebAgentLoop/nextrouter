@@ -65,12 +65,11 @@ func TestModelPriceHelperTieredUsesPreloadedRequestInput(t *testing.T) {
 		BillingRatios: map[string]float64{"n": 3},
 	})
 	require.NoError(t, err)
-	// Single-track money-only: 3000 / 1M * BillingRate(1) = 0.003 (8dp).
+	// Single-track money-only: 3000 / 1M = 0.003 (8dp).
 	require.True(t, decimal.RequireFromString("0.003").Equal(priceData.MoneyToPreConsume), "money = %s", priceData.MoneyToPreConsume)
 	require.NotNil(t, info.TieredBillingSnapshot)
 	require.Equal(t, "stream", info.TieredBillingSnapshot.EstimatedTier)
 	require.Equal(t, billing_setting.BillingModeTieredExpr, info.TieredBillingSnapshot.BillingMode)
-	require.Equal(t, float64(1), info.TieredBillingSnapshot.BillingRate)
 	require.True(t, decimal.RequireFromString("0.003").Equal(info.TieredBillingSnapshot.EstimatedMoneyAfterGroup), "money = %s", info.TieredBillingSnapshot.EstimatedMoneyAfterGroup)
 }
 
@@ -106,7 +105,7 @@ func TestFixedPricePreConsumeAndRealtimeRejection(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			// Single-track: fixed 0.01 USD * BillingRate(1) * group(1.5) = 0.015.
+			// Single-track: fixed 0.01 USD * group(1.5) = 0.015.
 			require.True(t, decimal.RequireFromString("0.015").Equal(price.MoneyToPreConsume), "money = %s", price.MoneyToPreConsume)
 			require.NotNil(t, info.TieredBillingSnapshot)
 			assert.Equal(t, billingexpr.BillingUnitRequest, info.TieredBillingSnapshot.EstimatedBillingUnit)

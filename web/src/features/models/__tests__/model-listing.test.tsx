@@ -639,7 +639,6 @@ it('shows task tier ranges in the schema unit and converts site currency only on
     currency: {
       ...DEFAULT_CURRENCY_CONFIG,
       baseCurrencySymbol: '¥',
-      billingRate: 7,
     },
   })
   const expression =
@@ -665,7 +664,7 @@ it('shows task tier ranges in the schema unit and converts site currency only on
   const button = screen.getByRole('button', {
     name: 'View pricing for channel-only',
   })
-  expect(button).toHaveTextContent(/2.8.*5.6/)
+  expect(button).toHaveTextContent(/0.4.*0.8/)
   expect(button).toHaveTextContent('/s')
   expect(button).toHaveTextContent(getCurrencyLabel())
   expect(button).not.toHaveTextContent('CNY')
@@ -833,7 +832,6 @@ it.each([
       currency: {
         ...DEFAULT_CURRENCY_CONFIG,
         baseCurrencySymbol: type === 'CUSTOM' ? '🐱' : '$',
-        billingRate: 1,
       },
     })
     await renderList([channel], {

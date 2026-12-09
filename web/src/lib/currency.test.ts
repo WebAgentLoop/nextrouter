@@ -36,7 +36,6 @@ function setCurrencyConfig(
       logo: '',
       currency: {
         baseCurrencySymbol: '$',
-        billingRate: 1,
         ...overrides,
       },
     },
@@ -46,13 +45,12 @@ function setCurrencyConfig(
 afterEach(() => {
   setCurrencyConfig({
     baseCurrencySymbol: '$',
-    billingRate: 1,
   })
 })
 
 describe('formatMoneyDirect', () => {
   test('trims to 8dp with symbol prefix', () => {
-    setCurrencyConfig({ baseCurrencySymbol: '$', billingRate: 1 })
+    setCurrencyConfig({ baseCurrencySymbol: '$' })
     assert.equal(formatMoneyDirect(10, '$'), '$10')
     assert.equal(formatMoneyDirect(10.1, '$'), '$10.1')
     assert.equal(formatMoneyDirect(10.123456789, '$'), '$10.12345679')
@@ -60,7 +58,7 @@ describe('formatMoneyDirect', () => {
   })
 
   test('uses configured base symbol by default', () => {
-    setCurrencyConfig({ baseCurrencySymbol: '¥', billingRate: 1 })
+    setCurrencyConfig({ baseCurrencySymbol: '¥' })
     assert.ok(formatMoneyDirect(5).includes('¥'))
   })
 
@@ -71,13 +69,12 @@ describe('formatMoneyDirect', () => {
 })
 
 describe('formatCurrencyFromUSD', () => {
-  test('base direct: amount * billingRate with base symbol', () => {
+  test('base direct: amount with base symbol (no conversion)', () => {
     setCurrencyConfig({
       baseCurrencySymbol: '€',
-      billingRate: 7,
     })
     const result = formatCurrencyFromUSD(10)
-    assert.ok(result.includes('70'))
+    assert.ok(result.includes('10'))
     assert.ok(result.includes('€'))
   })
 
@@ -88,12 +85,12 @@ describe('formatCurrencyFromUSD', () => {
 
 describe('formatQuotaWithCurrency', () => {
   test('prefers money over quota', () => {
-    setCurrencyConfig({ baseCurrencySymbol: '$', billingRate: 1 })
+    setCurrencyConfig({ baseCurrencySymbol: '$' })
     assert.equal(formatQuotaWithCurrency(999, undefined, 10), '$10')
   })
 
   test('treats quota as base money directly', () => {
-    setCurrencyConfig({ baseCurrencySymbol: '$', billingRate: 1 })
+    setCurrencyConfig({ baseCurrencySymbol: '$' })
     assert.equal(formatQuotaWithCurrency(10), '$10')
   })
 })

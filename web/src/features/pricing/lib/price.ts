@@ -57,9 +57,7 @@ export function stripTrailingZeros(formatted: string): string {
 /**
  * Calculate token price in base currency (per unit before /M//K split).
  *
- * Phase 4a: `basePrice(本位币) * GroupRatio` direct display. The legacy
- * `*2` ($2/1M at 1x, a 500k-units residual) is removed; `BillingRate`
- * conversion happens once in the formatter.
+ * `basePrice(本位币) * GroupRatio` direct display. Base money equals USD.
  *
  * Returns NaN when the required ratio field is missing/null so callers can
  * skip rendering that price type.
@@ -119,6 +117,7 @@ function applyRechargeRate(
   priceRate: number,
   _usdExchangeRate = 1
 ): number {
+  void _usdExchangeRate
   if (!showWithRecharge) return price
   if (!Number.isFinite(priceRate) || priceRate <= 0) return price
   return price * priceRate
@@ -137,6 +136,7 @@ export function formatPrice(
   selectedGroup?: string,
   showCurrencySymbol = true
 ): string {
+  void usdExchangeRate
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }
@@ -173,6 +173,7 @@ export function formatGroupPrice(
   usdExchangeRate = 1,
   groupRatio: Record<string, number>
 ): string {
+  void usdExchangeRate
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }
@@ -206,6 +207,7 @@ export function formatFixedPrice(
   usdExchangeRate = 1,
   groupRatio: Record<string, number>
 ): string {
+  void usdExchangeRate
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }
@@ -238,6 +240,7 @@ export function formatRequestPrice(
   selectedGroup?: string,
   showCurrencySymbol = true
 ): string {
+  void usdExchangeRate
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }

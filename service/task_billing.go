@@ -16,7 +16,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -463,14 +462,12 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		otherMultiplier = priceData.OtherRatioMultiplier()
 	}
 
-	// 计算实际应扣本位币: totalTokens * modelRatio * groupRatio * otherMultiplier * BillingRate * 2 / 1M（8dp 饱和）。
+	// 计算实际应扣本位币: totalTokens * modelRatio * groupRatio * otherMultiplier * 2 / 1M（8dp 饱和）。
 	// Single-track: money only, fail-fast on saturation.
-	rate := operation_setting.GetBillingRate()
 	moneyRaw := decimal.NewFromInt(int64(totalTokens)).
 		Mul(decimal.NewFromFloat(modelRatio)).
 		Mul(decimal.NewFromFloat(finalGroupRatio)).
 		Mul(decimal.NewFromFloat(otherMultiplier)).
-		Mul(decimal.NewFromFloat(rate)).
 		Mul(decimal.NewFromInt(2)).
 		Div(decimal.NewFromInt(1_000_000))
 	actualMoney, moneyClamp := common.MoneyFromDecimalChecked(moneyRaw)

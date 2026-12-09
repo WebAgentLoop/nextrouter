@@ -124,7 +124,6 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		UserId:          id,
 		Amount:          decimal.NewFromInt(req.Amount),
 		Money:           decimal.NewFromFloat(chargedMoney),
-		BillingRate:     operation_setting.GetBillingRate(),
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodStripe,
 		PaymentProvider: model.PaymentProviderStripe,
@@ -408,7 +407,7 @@ func genStripeLink(referenceId string, customerId string, email string, amount i
 }
 
 func GetChargedAmount(count float64, user model.User) float64 {
-	// Credited base money = display count * top-up ratio * BillingRate snapshot.
+	// Credited base money = display count * top-up ratio.
 	// Legacy name: Amount/count here is the display-unit count; the result is
 	// base money (8dp). Keep the name, do not rename.
 	topUpGroupRatio := common.GetTopupGroupRatio(user.Group)
@@ -417,9 +416,7 @@ func GetChargedAmount(count float64, user model.User) float64 {
 	}
 	money, moneyClamp := common.MoneyFromDecimalChecked(
 		decimal.NewFromFloat(count).
-			Mul(decimal.NewFromFloat(topUpGroupRatio)).
-			Mul(decimal.NewFromFloat(operation_setting.GetBillingRate())),
-	)
+			Mul(decimal.NewFromFloat(topUpGroupRatio)))
 	if moneyClamp != nil {
 		common.SysError(moneyClamp.Error())
 	}
@@ -429,7 +426,7 @@ func GetChargedAmount(count float64, user model.User) float64 {
 
 // Deprecated: legacy name kept for compatibility (Quota here means credited
 // base money, not quota units). Do not rename; logic unchanged: credited
-// money = display amount * top-up ratio * BillingRate snapshot (8dp).
+// money = display amount * top-up ratio (8dp).
 func getStripeCreditedQuota(amount int64, group string) decimal.Decimal {
 	// Single-track: credited base money, no quota-unit bridge.
 	topUpGroupRatio := common.GetTopupGroupRatio(group)
@@ -441,7 +438,7 @@ func getStripeCreditedQuota(amount int64, group string) decimal.Decimal {
 
 func getStripePayMoney(amount float64, group string) float64 {
 	// Fiat pricing: pay = display * StripeUnitPrice * topupGroupRatio * discount.
-	// StripeUnitPrice is fiat/display (NOT base money, NOT BillingRate); the
+	// StripeUnitPrice is fiat/display (NOT base money); the
 	// gateway charge scale differs per gateway, do not mix them. The result
 	// is the fiat actually charged, normalized to 8dp for storage.
 	// Single-track: display is USD, no quota-unit bridge.

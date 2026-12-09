@@ -75,7 +75,7 @@ func TestFixedPriceMoneyBoundariesAndUnsupportedTaskSnapshots(t *testing.T) {
 		{"oversized price saturates instead of crediting", `tier("huge", fixed(1e20))`, 1, "999999999.99999999", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			snap := &billingexpr.BillingSnapshot{ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), GroupRatio: tc.group, BillingRate: 1}
+			snap := &billingexpr.BillingSnapshot{ExprString: tc.expression, ExprHash: billingexpr.ExprHashString(tc.expression), GroupRatio: tc.group}
 			result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{})
 			require.NoError(t, err)
 			want := decimal.RequireFromString(tc.wantMoney)
@@ -424,7 +424,7 @@ func TestZeroTokens(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestMoneyRound(t *testing.T) {
-	// Single-track: money = USD * BillingRate * GroupRatio (8dp, half-away-from-zero).
+	// Single-track: money = USD * GroupRatio (8dp, half-away-from-zero).
 	for _, tc := range []struct {
 		name      string
 		input     string
@@ -460,13 +460,12 @@ func TestMoneyRound(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestComputeTieredQuota_Basic(t *testing.T) {
-	// Single-track: money = USD * BillingRate * GroupRatio (8dp).
+	// Single-track: money = USD * GroupRatio (8dp).
 	snap := &billingexpr.BillingSnapshot{
 		BillingMode:               "tiered_expr",
 		ExprString:                claudeExpr,
 		ExprHash:                  billingexpr.ExprHashString(claudeExpr),
 		GroupRatio:                1.0,
-		BillingRate:               1,
 		EstimatedPromptTokens:     100000,
 		EstimatedCompletionTokens: 5000,
 		EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.1875"),
@@ -498,7 +497,6 @@ func TestComputeTieredQuota_SameTier(t *testing.T) {
 		ExprString:                claudeExpr,
 		ExprHash:                  billingexpr.ExprHashString(claudeExpr),
 		GroupRatio:                1.5,
-		BillingRate:               1,
 		EstimatedPromptTokens:     50000,
 		EstimatedCompletionTokens: 1000,
 		EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.0825"),
@@ -694,7 +692,6 @@ func TestComputeTieredQuota_WithCache(t *testing.T) {
 		ExprString:                claudeWithCacheExpr,
 		ExprHash:                  billingexpr.ExprHashString(claudeWithCacheExpr),
 		GroupRatio:                1.0,
-		BillingRate:               1,
 		EstimatedPromptTokens:     100000,
 		EstimatedCompletionTokens: 5000,
 		EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.1875"),
@@ -727,7 +724,6 @@ func TestComputeTieredQuota_WithCacheCrossTier(t *testing.T) {
 		ExprString:                claudeWithCacheExpr,
 		ExprHash:                  billingexpr.ExprHashString(claudeWithCacheExpr),
 		GroupRatio:                2.0,
-		BillingRate:               1,
 		EstimatedPromptTokens:     100000,
 		EstimatedCompletionTokens: 5000,
 		EstimatedMoneyBeforeGroup: decimal.RequireFromString("0.1875"),
@@ -766,7 +762,6 @@ func TestComputeTieredQuota_BasicSettlement(t *testing.T) {
 		ExprString:  exprStr,
 		ExprHash:    billingexpr.ExprHashString(exprStr),
 		GroupRatio:  1.0,
-		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 3000, C: 2000})
@@ -794,7 +789,6 @@ func TestComputeTieredQuota_WithGroupRatio(t *testing.T) {
 		ExprString:  exprStr,
 		ExprHash:    billingexpr.ExprHashString(exprStr),
 		GroupRatio:  2.0,
-		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 1000, C: 500})
@@ -816,7 +810,6 @@ func TestComputeTieredQuota_ZeroTokens(t *testing.T) {
 		ExprString:  exprStr,
 		ExprHash:    billingexpr.ExprHashString(exprStr),
 		GroupRatio:  1.0,
-		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{})
@@ -836,7 +829,6 @@ func TestComputeTieredQuota_RoundingEdge(t *testing.T) {
 		ExprString:  exprStr,
 		ExprHash:    billingexpr.ExprHashString(exprStr),
 		GroupRatio:  1.0,
-		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 3})
@@ -858,7 +850,6 @@ func TestComputeTieredQuota_RoundingEdgeDown(t *testing.T) {
 		ExprString:  exprStr,
 		ExprHash:    billingexpr.ExprHashString(exprStr),
 		GroupRatio:  1.0,
-		BillingRate: 1,
 	}
 
 	result, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{P: 3})
@@ -879,7 +870,6 @@ func TestComputeTieredQuotaWithRequest_ProbeAffectsMoney(t *testing.T) {
 		ExprString:    exprStr,
 		ExprHash:      billingexpr.ExprHashString(exprStr),
 		GroupRatio:    1.0,
-		BillingRate:   1,
 		EstimatedTier: "normal",
 	}
 
@@ -918,7 +908,6 @@ func TestComputeTieredQuota_BoundaryTierCrossing(t *testing.T) {
 		ExprString:    exprStr,
 		ExprHash:      billingexpr.ExprHashString(exprStr),
 		GroupRatio:    1.0,
-		BillingRate:   1,
 		EstimatedTier: "small",
 	}
 

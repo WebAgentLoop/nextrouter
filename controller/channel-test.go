@@ -593,10 +593,9 @@ func settleTestQuota(info *relaycommon.RelayInfo, priceData hosttypes.PriceData,
 	}
 
 	if !priceData.UsePrice {
-		// Single-track test estimate: weighted tokens * ratio * rate * 2 / 1M.
-		rate := operation_setting.GetBillingRate()
+		// Single-track test estimate: weighted tokens * ratio * 2 / 1M.
 		baseTokens := float64(usage.PromptTokens) + float64(usage.CompletionTokens)*priceData.CompletionRatio
-		moneyRaw := decimal.NewFromFloat(baseTokens).Mul(decimal.NewFromFloat(priceData.ModelRatio)).Mul(decimal.NewFromFloat(priceData.GroupRatioInfo.GroupRatio)).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
+		moneyRaw := decimal.NewFromFloat(baseTokens).Mul(decimal.NewFromFloat(priceData.ModelRatio)).Mul(decimal.NewFromFloat(priceData.GroupRatioInfo.GroupRatio)).Mul(decimal.NewFromInt(2)).Div(decimal.NewFromInt(1_000_000))
 		money, _ := common.MoneyFromDecimalChecked(moneyRaw)
 		if priceData.ModelRatio != 0 && money.IsZero() {
 			money = decimal.NewFromInt(1).Div(decimal.NewFromInt(100000000))
@@ -604,7 +603,7 @@ func settleTestQuota(info *relaycommon.RelayInfo, priceData hosttypes.PriceData,
 		return money, nil
 	}
 
-	money, _ := common.MoneyFromDecimalChecked(decimal.NewFromFloat(priceData.ModelPrice).Mul(decimal.NewFromFloat(operation_setting.GetBillingRate())).Mul(decimal.NewFromFloat(priceData.GroupRatioInfo.GroupRatio)))
+	money, _ := common.MoneyFromDecimalChecked(decimal.NewFromFloat(priceData.ModelPrice).Mul(decimal.NewFromFloat(priceData.GroupRatioInfo.GroupRatio)))
 	return money, nil
 }
 

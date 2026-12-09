@@ -49,10 +49,9 @@ func GetSubscription(c *gin.Context) {
 		totalMoney = decimal.NewFromInt(100000000)
 	}
 	baseAmount := totalMoney.InexactFloat64()
-	// OpenAI compat: field names keep the legacy "USD" suffix, but values are
-	// converted from base money via BillingRate (USD = base / rate).
-	usdMoney, _ := common.MoneyFromDecimalChecked(totalMoney.Div(decimal.NewFromFloat(operation_setting.GetBillingRate())))
-	usdAmount := usdMoney.InexactFloat64()
+	// OpenAI compat: field names keep the legacy "USD" suffix, but base money
+	// equals USD (1 base = $1 cost).
+	usdAmount := totalMoney.InexactFloat64()
 	subscription := OpenAISubscriptionResponse{
 		Object:               "billing_subscription",
 		HasPaymentMethod:     true,
@@ -64,7 +63,6 @@ func GetSubscription(c *gin.Context) {
 		HardLimitMoney:       baseAmount,
 		SystemHardLimitMoney: baseAmount,
 		BaseCurrencySymbol:   operation_setting.GetBaseCurrencySymbol(),
-		BillingRate:          operation_setting.GetBillingRate(),
 	}
 	c.JSON(200, subscription)
 	return
@@ -101,7 +99,6 @@ func GetUsage(c *gin.Context) {
 		TotalUsage:         amount * 100,
 		TotalUsageMoney:    usedMoney.Mul(decimal.NewFromInt(100)).InexactFloat64(),
 		BaseCurrencySymbol: operation_setting.GetBaseCurrencySymbol(),
-		BillingRate:        operation_setting.GetBillingRate(),
 	}
 	c.JSON(200, usage)
 	return

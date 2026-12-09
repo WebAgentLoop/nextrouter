@@ -109,13 +109,13 @@ func TestXAIModeratedVideoKeepsItsCharge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "720p", trace.MatchedTier)
 	// Single-track money: task expressions return USD directly, so money =
-	// USD * BillingRate * GroupRatio (8dp). Submit-time estimate on the
+	// USD * GroupRatio (8dp). Submit-time estimate on the
 	// reserved facts (8s, 720p, 1 image): 8*0.14 + 1*0.01 = 1.13 USD.
 	estimated, moneyClamp := common.MoneyFromDecimalChecked(decimal.RequireFromString("1.13"))
 	require.Nil(t, moneyClamp)
 	snapshot := &billingexpr.BillingSnapshot{
 		BillingMode: billing_setting.BillingModeTieredExpr, ModelName: videoModel, ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
-		GroupRatio: 1, BillingRate: 1, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: facts,
+		GroupRatio: 1, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: facts,
 		EstimatedMoneyBeforeGroup: estimated, EstimatedMoneyAfterGroup: estimated,
 	}
 
@@ -577,13 +577,13 @@ func TestXAIEditSettlesOnOutputResolution(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"seconds": float64(6), "resolution": "720p", "input_images": float64(0), "input_video_seconds": float64(15), "moderated": false}, reserved)
 	// Single-track money: task expressions return USD directly, so money =
-	// USD * BillingRate * GroupRatio (8dp). Submit-time estimate on the
+	// USD * GroupRatio (8dp). Submit-time estimate on the
 	// reserved facts (6s, 720p, 15s input video): 6*0.07 + 15*0.01 = 0.57 USD.
 	estimated, moneyClamp := common.MoneyFromDecimalChecked(decimal.RequireFromString("0.57"))
 	require.Nil(t, moneyClamp)
 	snapshot := &billingexpr.BillingSnapshot{
 		BillingMode: billing_setting.BillingModeTieredExpr, ModelName: videoModel, ExprString: expression, ExprHash: billingexpr.ExprHashString(expression),
-		GroupRatio: 1, BillingRate: 1, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: reserved,
+		GroupRatio: 1, ExprVersion: billingexpr.ExprVersion(expression), TaskUsageBilling: true, UsageFacts: reserved,
 		EstimatedMoneyBeforeGroup: estimated, EstimatedMoneyAfterGroup: estimated,
 	}
 

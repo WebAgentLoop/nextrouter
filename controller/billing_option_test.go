@@ -256,7 +256,7 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				force, unlimited      bool
 				wantHeld              string
 			}{
-				// Single-track money-only: money = USD * BillingRate * GroupRatio, 8dp.
+				// Single-track money-only: money = USD * GroupRatio, 8dp.
 				// Historical quota units / 500000 = money (Rate=1, Group=1).
 				{"above threshold", 10, 1, "11", "11", false, false, "0"},
 				{"custom threshold", 20, 1, "11", "11", false, false, "0.003"},

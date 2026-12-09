@@ -66,10 +66,10 @@ func newBillingTestContext(t *testing.T) *gin.Context {
 	return c
 }
 
-// moneyDelta builds a deterministic money table value: USD * BillingRate * GroupRatio (8dp).
-func moneyDelta(t *testing.T, usd string, rate, group float64) decimal.Decimal {
+// moneyDelta builds a deterministic money table value: USD * GroupRatio (8dp).
+func moneyDelta(t *testing.T, usd string, group float64) decimal.Decimal {
 	t.Helper()
-	m, clamp := common.MoneyFromDecimalChecked(decimal.RequireFromString(usd).Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(group)))
+	m, clamp := common.MoneyFromDecimalChecked(decimal.RequireFromString(usd).Mul(decimal.NewFromFloat(group)))
 	require.Nil(t, clamp)
 	return m
 }
@@ -105,7 +105,7 @@ func TestSettleUserSubscriptionDelta(t *testing.T) {
 	})
 
 	t.Run("unlimited plan saturates at MaxMoney without overflow", func(t *testing.T) {
-		// Single-track: money = USD * rate * group (8dp). SQLite stores decimals
+		// Single-track: money = USD * group (8dp). SQLite stores decimals
 		// as float, so MaxMoney-10 loses 1e-8 precision; assert with tolerance.
 		used := common.MaxMoney.Sub(decimal.NewFromInt(10))
 		sub := seedSubscriptionPlanAndInstance(t, userID, decimal.Zero, used, false, time.Hour)
@@ -133,17 +133,16 @@ func TestSettleUserSubscriptionDelta(t *testing.T) {
 		for _, tc := range []struct {
 			name      string
 			usd       string
-			rate      float64
 			group     float64
 			wantMoney string
 		}{
-			{name: "base usd", usd: "0.01", rate: 1, group: 1, wantMoney: "0.01"},
-			{name: "billing rate scales", usd: "0.01", rate: 7.2, group: 1, wantMoney: "0.072"},
-			{name: "group scales", usd: "0.01", rate: 7.2, group: 0.8, wantMoney: "0.0576"},
-			{name: "eight decimal rounding", usd: "0.123456789", rate: 1, group: 1, wantMoney: "0.12345679"},
+			{name: "base usd", usd: "0.01", group: 1, wantMoney: "0.01"},
+			{name: "group scales", usd: "0.01", group: 7.2, wantMoney: "0.072"},
+			{name: "group discount", usd: "0.01", group: 0.8, wantMoney: "0.008"},
+			{name: "eight decimal rounding", usd: "0.123456789", group: 1, wantMoney: "0.12345679"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				got := moneyDelta(t, tc.usd, tc.rate, tc.group)
+				got := moneyDelta(t, tc.usd, tc.group)
 				assert.True(t, decimal.RequireFromString(tc.wantMoney).Equal(got), "got %s want %s", got, tc.wantMoney)
 			})
 		}
@@ -161,7 +160,7 @@ func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testin
 	actualMoney := decimal.RequireFromString("2250375")
 	fullDelta := actualMoney.Sub(preConsume)
 	requestsPerPlan := 7
-	lastAppliedDelta := planTotal.Sub(decimal.NewFromInt(int64(requestsPerPlan-1)).Mul(actualMoney)).Sub(preConsume)
+	lastAppliedDelta := planTotal.Sub(decimal.NewFromInt(int64(requestsPerPlan - 1)).Mul(actualMoney)).Sub(preConsume)
 
 	seedUser(t, userID, 0)
 	// Seed token with money balance via decimal conversion.

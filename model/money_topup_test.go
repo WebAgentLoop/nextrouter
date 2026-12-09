@@ -1,7 +1,7 @@
 package model
 
 // Single-track base-currency top-up tests (money-only):
-// money = USD * BillingRate * GroupRatio, 8dp via common.Money* helpers.
+// money = USD * GroupRatio, 8dp via common.Money* helpers.
 // No quota units, no QuotaPerUnit, no bridge conversions.
 
 import (
@@ -22,15 +22,12 @@ func mustTopUpDecimal(t *testing.T, s string) decimal.Decimal {
 }
 
 func TestMoneyTopup(t *testing.T) {
-	savedRate := operation_setting.GetGeneralSetting().BillingRate
 	savedRatio := common.TopupGroupRatio2JSONString()
 	savedDisplay := operation_setting.GetGeneralSetting().QuotaDisplayType
 	t.Cleanup(func() {
-		operation_setting.GetGeneralSetting().BillingRate = savedRate
 		require.NoError(t, common.UpdateTopupGroupRatioByJSONString(savedRatio))
 		operation_setting.GetGeneralSetting().QuotaDisplayType = savedDisplay
 	})
-	operation_setting.GetGeneralSetting().BillingRate = 1
 	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
 	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"default":1,"vip":1.1}`))
 
@@ -41,7 +38,7 @@ func TestMoneyTopup(t *testing.T) {
 			group     string
 			wantMoney string
 		}{
-			// money = display * ratio * BillingRate, 8dp.
+			// money = display * ratio, 8dp.
 			{name: "vip 1.1 credits 110", display: "100", group: "vip", wantMoney: "110"},
 			{name: "default 1.0 passthrough", display: "100", group: "default", wantMoney: "100"},
 		} {
@@ -62,24 +59,21 @@ func TestMoneyTopup(t *testing.T) {
 			name      string
 			display   string
 			ratio     float64
-			rate      float64
 			wantMoney string
 		}{
-			// money = display * ratio * BillingRate, 8dp.
-			{name: "group discount 0.8", display: "0.01", ratio: 0.8, rate: 7.2, wantMoney: "0.0576"},
-			{name: "group identity", display: "0.2", ratio: 0.8, rate: 1, wantMoney: "0.16"},
+			// money = display * ratio, 8dp.
+			{name: "group discount 0.8", display: "0.01", ratio: 0.8, wantMoney: "0.008"},
+			{name: "group identity", display: "0.2", ratio: 0.8, wantMoney: "0.16"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				operation_setting.GetGeneralSetting().BillingRate = tc.rate
 				got := TopUpMoneyFromDisplayRatio(mustTopUpDecimal(t, tc.display), tc.ratio)
 				assert.True(t, mustTopUpDecimal(t, tc.wantMoney).Equal(got), "money = %s, want %s", got, tc.wantMoney)
 				// Money helper contract: 8dp half-away, no saturation for these cases.
-				checked, clamp := common.MoneyFromDecimalChecked(mustTopUpDecimal(t, tc.display).Mul(decimal.NewFromFloat(tc.ratio)).Mul(decimal.NewFromFloat(tc.rate)))
+				checked, clamp := common.MoneyFromDecimalChecked(mustTopUpDecimal(t, tc.display).Mul(decimal.NewFromFloat(tc.ratio)))
 				require.Nil(t, clamp)
 				assert.True(t, mustTopUpDecimal(t, tc.wantMoney).Equal(checked))
 			})
 		}
-		operation_setting.GetGeneralSetting().BillingRate = 1
 	})
 
 	t.Run("money 8dp rounding is the only lossy step", func(t *testing.T) {
@@ -102,7 +96,6 @@ func TestMoneyTopup(t *testing.T) {
 	})
 
 	t.Run("stripe creem dual consistent money only", func(t *testing.T) {
-		operation_setting.GetGeneralSetting().BillingRate = 1
 		for _, tc := range []struct {
 			name    string
 			display string
@@ -122,10 +115,9 @@ func TestMoneyTopup(t *testing.T) {
 	})
 
 	t.Run("max display amount fits wallet", func(t *testing.T) {
-		operation_setting.GetGeneralSetting().BillingRate = 1
 		maxDisplay := TopUpMaxDisplayAmount()
-		// floor(MaxMoney / BillingRate), 0dp.
-		assert.True(t, common.MaxMoney.Div(decimal.NewFromInt(1)).Truncate(0).Equal(maxDisplay), "max %s", maxDisplay)
+		// floor(MaxMoney), 0dp.
+		assert.True(t, common.MaxMoney.Truncate(0).Equal(maxDisplay), "max %s", maxDisplay)
 		_, err := TopUpMoneyFromDisplay(maxDisplay)
 		require.NoError(t, err)
 		// One unit over the max display must fail strict money conversion.

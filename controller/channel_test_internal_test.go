@@ -258,7 +258,6 @@ func TestSettleTestQuotaUsesTieredBilling(t *testing.T) {
 			ExprString:    `param("stream") == true ? tier("stream", p * 3) : tier("base", p * 2)`,
 			ExprHash:      billingexpr.ExprHashString(`param("stream") == true ? tier("stream", p * 3) : tier("base", p * 2)`),
 			GroupRatio:    1,
-			BillingRate:   1,
 			EstimatedTier: "stream",
 			ExprVersion:   1,
 		},

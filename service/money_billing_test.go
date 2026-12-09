@@ -15,7 +15,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -30,35 +29,32 @@ func mustDecimal(t *testing.T, s string) decimal.Decimal {
 	return d
 }
 
-// moneyFor computes single-track money: USD * BillingRate * GroupRatio (8dp).
-func moneyFor(t *testing.T, usd decimal.Decimal, rate, group float64) decimal.Decimal {
+// moneyFor computes single-track money: USD * GroupRatio (8dp).
+func moneyFor(t *testing.T, usd decimal.Decimal, group float64) decimal.Decimal {
 	t.Helper()
-	money, moneyClamp := common.MoneyFromDecimalChecked(usd.Mul(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(group)))
+	money, moneyClamp := common.MoneyFromDecimalChecked(usd.Mul(decimal.NewFromFloat(group)))
 	require.Nil(t, moneyClamp)
 	return money
 }
 
 func TestMoneyBilling(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	require.Equal(t, 1.0, operation_setting.GetBillingRate())
-
 	t.Run("usd rate group precision money only", func(t *testing.T) {
 		for _, tc := range []struct {
 			name      string
 			usd       string
-			rate      float64
 			group     float64
 			wantMoney string
 		}{
-			{name: "base usd", usd: "0.01", rate: 1, group: 1, wantMoney: "0.01"},
-			{name: "billing rate scales money", usd: "0.01", rate: 7.2, group: 1, wantMoney: "0.072"},
-			{name: "group discount 0.8", usd: "0.01", rate: 7.2, group: 0.8, wantMoney: "0.0576"},
-			{name: "group discount identity", usd: "0.2", rate: 1, group: 0.8, wantMoney: "0.16"},
-			{name: "eight decimal rounding", usd: "0.123456789", rate: 1, group: 1, wantMoney: "0.12345679"},
-			{name: "zero stays zero", usd: "0", rate: 7.2, group: 0.8, wantMoney: "0"},
+			{name: "base usd", usd: "0.01", group: 1, wantMoney: "0.01"},
+			{name: "group scales money", usd: "0.01", group: 7.2, wantMoney: "0.072"},
+			{name: "group discount 0.8", usd: "0.01", group: 0.8, wantMoney: "0.008"},
+			{name: "group discount identity", usd: "0.2", group: 0.8, wantMoney: "0.16"},
+			{name: "eight decimal rounding", usd: "0.123456789", group: 1, wantMoney: "0.12345679"},
+			{name: "zero stays zero", usd: "0", group: 0.8, wantMoney: "0"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				money := moneyFor(t, mustDecimal(t, tc.usd), tc.rate, tc.group)
+				money := moneyFor(t, mustDecimal(t, tc.usd), tc.group)
 				assert.True(t, mustDecimal(t, tc.wantMoney).Equal(money), "money = %s, want %s", money, tc.wantMoney)
 			})
 		}
@@ -122,7 +118,6 @@ func TestMoneyBilling(t *testing.T) {
 				ExprString:  expr,
 				ExprHash:    billingexpr.ExprHashString(expr),
 				GroupRatio:  1.5,
-				BillingRate: 1,
 				ExprVersion: billingexpr.ExprVersion(expr),
 			},
 			PriceData: hosttypes.PriceData{
@@ -143,7 +138,6 @@ func TestMoneyBilling(t *testing.T) {
 		InjectTieredBillingInfo(other, relayInfo, result)
 		snapshot := other.Snapshot()
 		assert.Equal(t, 1.5, snapshot["group_ratio"])
-		assert.Equal(t, 1.0, snapshot["billing_rate"])
 		assert.Equal(t, 0.0105, snapshot["money"])
 	})
 }

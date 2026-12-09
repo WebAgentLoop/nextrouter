@@ -163,7 +163,7 @@ type SubscriptionPlan struct {
 	Subtitle string `json:"subtitle" gorm:"type:varchar(255);default:''"`
 
 	// PriceAmount is base money (decimal(24,8), 8dp), capped at 9999. NOT fiat
-	// and NOT BillingRate: it is already the ledger amount to charge/deduct.
+	// it is already the ledger amount to charge/deduct.
 	PriceAmount decimal.Decimal `json:"price_amount" gorm:"type:decimal(24,8);not null;default:0"`
 	// Currency is a display label only. Amounts
 	// are base money regardless of this field; new code MUST use

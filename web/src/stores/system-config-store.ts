@@ -31,13 +31,6 @@ export type CurrencyDisplayType = 'USD' | 'CNY' | 'CUSTOM' | 'TOKENS'
 export interface CurrencyConfig {
   /** Ledger base-currency display symbol (default "$") */
   baseCurrencySymbol?: string
-  /** USD -> base-currency multiplier (default 1) */
-  billingRate?: number
-  /**
-   * Latest base-money snapshot from `/api/status` (`billing_rate` echo).
-   * Kept for debugging; balances use per-user `money` fields.
-   */
-  money?: number
 }
 
 export interface SystemConfig {
@@ -51,7 +44,6 @@ export interface SystemConfig {
 
 export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
   baseCurrencySymbol: '$',
-  billingRate: 1,
 }
 
 interface SystemConfigState {
